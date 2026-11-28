@@ -224,6 +224,9 @@ fn decode_saved_pinned(path: &Path) -> Option<String> {
 #[path = "mi_tests.rs"]
 mod mi_tests;
 
+#[path = "ssh_reconnect_tests.rs"]
+mod ssh_reconnect_tests;
+
 fn temp_test_path(prefix: &str) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!("{prefix}_{}", std::process::id()));
     let _ = std::fs::remove_file(&path);
@@ -423,6 +426,7 @@ fn app_routes_local_and_remote_drops_and_ignores_closed_vte_on_idle() {
         verify_unified_rename_persists_and_resets_in_tabs_v1();
         verify_wayland_safe_mouse_tab_drag_without_root_coords();
         verify_smart_ctrl_c_and_ctrl_v_across_shell_and_agy();
+        ssh_reconnect_tests::verify_dynamic_ssh_reconnect_flow();
     });
 }
 
