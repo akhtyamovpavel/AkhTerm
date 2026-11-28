@@ -465,7 +465,7 @@ fn verify_dynamic_ssh_reconnect_flow() {
     file_drop::feed_vte_text(vte, &setup, false);
     file_drop::feed_vte_text(
         vte,
-        "bash -c 'exec -a ssh sh -c \"sleep 30\" -p 2222 user@prod-01'\n",
+        "bash -c 'exec -a ssh bash -c \"sleep 30; :\" -p 2222 user@prod-01'\n",
         false,
     );
     let _ssh_pid = wait_for_dynamic_ssh_pid("user@prod-01");
