@@ -120,6 +120,9 @@ pub enum PaletteAction {
     HandOffAgent(usize),
     InstallAgentHooks,
     OpenRemoteMenu,
+    ToggleCastRecording,
+    ToggleSyncInput,
+    RunSnippet { title: String, command: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -535,6 +538,7 @@ pub fn collect_items_for_locale(src: &PaletteSource<'_>, locale: UiLocale) -> Ve
     let mut out = Vec::new();
     push_session_items(src.sessions, &mut out);
     push_v1_command_items(&mut out, locale);
+    crate::snippets::push_palette_items(src, locale, &mut out);
     push_search_item(&mut out);
     push_tmux_items(src.tmux_items, &mut out);
     push_profile_items(src.profiles, &mut out);

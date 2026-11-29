@@ -615,6 +615,7 @@ impl UiRefreshPlan {
         app.mi_scheduler.sync_targets(&app.config.mi_directories(), &local_cwds, &home);
         app.git_scheduler.sync_targets(&local_cwds, &home);
         crate::pr_ci::sync_from_cwds(&local_cwds, &home);
+        crate::sync_input::rebuild_vte_set(app);
         let mi_map = app.mi_scheduler.snapshot();
         let git_map = app.git_scheduler.snapshot();
         let views = prepare_session_views(app, &mi_map, &git_map, &home);
