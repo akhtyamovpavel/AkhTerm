@@ -1308,6 +1308,7 @@ pub(crate) fn reconnect_session(sid: usize) {
     match plan_reconnect(sid) {
         Some(ReconnectPlan::Replace { argv, title, cwd, scale, old_pid }) => {
             stop_ssh(old_pid);
+            crate::ssh_mux::prune_stale_socket_from_argv(&argv);
             let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
             let (vte, pid) = create_terminal(&cwd, &refs, sid, scale);
             replace_terminal(sid, vte, pid, title);

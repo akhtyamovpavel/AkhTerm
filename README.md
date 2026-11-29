@@ -196,6 +196,8 @@ When building from source, copy [config.example.conf](config.example.conf) inste
 | `font \| JetBrains Mono 11` | Sets terminal Pango font (`<family> <size>`) |
 | `scrollback \| 10000` | Sets scrollback line limit (`100`–`100000`) |
 | `osc52 \| on` | Enables or disables `OSC 52` clipboard write relay (`on` or `off`) |
+| `ssh-mux \| off` | Enables or disables the OpenSSH `ControlMaster` multiplexing pool (`on` or `off`, off by default) |
+| `ssh-mux-host \| host` | Enables the OpenSSH `ControlMaster` multiplexing pool only for the given SSH host alias (useful for 2FA/password hosts) |
 | `notify-secs \| 15` | Minimum command/turn duration in seconds before sending desktop notifications |
 | `briefs \| directory` | Adds a Markdown briefs folder to Handoff and Task Dispatch |
 | `mi-root \| directory` | Sets fallback project directory for Maintainability Index (`MI`) |

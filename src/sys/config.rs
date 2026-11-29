@@ -16,12 +16,13 @@ pub const MAX_SCROLLBACK_LINES: usize = 500_000;
 pub const DEFAULT_NOTIFY_SECS: u64 = 15;
 pub const MAX_NOTIFY_SECS: u64 = 3_600;
 
-const MANAGED_PREF_KEYS: [&str; 6] = [
+const MANAGED_PREF_KEYS: [&str; 7] = [
     "theme",
     "locale",
     "font",
     "scrollback",
     "osc52",
+    "ssh-mux",
     "notify-secs",
 ];
 
@@ -32,6 +33,7 @@ pub struct UserPrefs {
     pub font_desc: String,
     pub scrollback_lines: usize,
     pub osc52_enabled: bool,
+    pub ssh_mux_enabled: bool,
     pub notify_secs: u64,
 }
 
@@ -43,6 +45,7 @@ impl Default for UserPrefs {
             font_desc: DEFAULT_FONT_DESC.to_owned(),
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             osc52_enabled: true,
+            ssh_mux_enabled: false,
             notify_secs: DEFAULT_NOTIFY_SECS,
         }
     }
@@ -88,6 +91,7 @@ pub struct WorkspaceConfig {
     pub profiles: Vec<LocalProfile>,
     pub startup: Vec<Tab>,
     pub watch: Vec<String>,
+    pub ssh_mux_hosts: Vec<String>,
     pub shell: String,
     pub briefs_dir: Option<PathBuf>,
     pub mi_root: Option<String>,
@@ -96,6 +100,7 @@ pub struct WorkspaceConfig {
     pub scrollback_lines: usize,
     pub locale: UiLocale,
     pub osc52_enabled: bool,
+    pub ssh_mux_enabled: bool,
     pub notify_secs: u64,
     new_tab: String,
 }
@@ -106,6 +111,7 @@ impl Default for WorkspaceConfig {
             profiles: vec![LocalProfile::shell()],
             startup: Vec::new(),
             watch: Vec::new(),
+            ssh_mux_hosts: Vec::new(),
             shell: shell_path(),
             briefs_dir: None,
             mi_root: None,
@@ -114,6 +120,7 @@ impl Default for WorkspaceConfig {
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             locale: UiLocale::Auto,
             osc52_enabled: true,
+            ssh_mux_enabled: false,
             notify_secs: DEFAULT_NOTIFY_SECS,
             new_tab: "shell".to_owned(),
         }
@@ -133,6 +140,14 @@ pub fn parse_bool_flag(raw: &str) -> Option<bool> {
         "off" | "false" | "0" => Some(false),
         _ => None,
     }
+}
+
+fn set_bool_pref(slot: &mut bool, raw: &str) -> bool {
+    let Some(enabled) = parse_bool_flag(raw) else {
+        return false;
+    };
+    *slot = enabled;
+    true
 }
 
 impl WorkspaceConfig {
@@ -175,6 +190,7 @@ impl WorkspaceConfig {
                 self.startup.push(Tab::remote(host, Some(tmux)));
             }
             ["watch", host] if is_ssh_host(host) => self.watch.push((*host).to_owned()),
+            ["ssh-mux-host", host] if is_ssh_host(host) => self.add_ssh_mux_host(host),
             ["shell", path] if Path::new(path).is_absolute() => self.shell = (*path).to_owned(),
             ["briefs", path] => self.briefs_dir = Some(PathBuf::from(expand_home(path))),
             ["mi-root", path] => self.mi_root = Some(expand_home(path)),
@@ -189,7 +205,8 @@ impl WorkspaceConfig {
             ["font", desc] => self.set_font(desc),
             ["scrollback", raw] => self.set_scrollback(raw),
             ["locale", raw] => self.set_locale_pref(raw),
-            ["osc52", raw] => self.set_osc52(raw),
+            ["osc52", raw] => set_bool_pref(&mut self.osc52_enabled, raw),
+            ["ssh-mux", raw] => set_bool_pref(&mut self.ssh_mux_enabled, raw),
             ["notify-secs", raw] => self.set_notify_secs(raw),
             _ => false,
         }
@@ -228,12 +245,10 @@ impl WorkspaceConfig {
         true
     }
 
-    fn set_osc52(&mut self, raw: &str) -> bool {
-        let Some(enabled) = parse_bool_flag(raw) else {
-            return false;
-        };
-        self.osc52_enabled = enabled;
-        true
+    fn add_ssh_mux_host(&mut self, host: &str) {
+        if !self.ssh_mux_hosts.iter().any(|h| h == host) {
+            self.ssh_mux_hosts.push(host.to_owned());
+        }
     }
 
     fn set_notify_secs(&mut self, raw: &str) -> bool {
@@ -285,6 +300,7 @@ impl WorkspaceConfig {
             font_desc: self.font_desc.clone(),
             scrollback_lines: self.scrollback_lines,
             osc52_enabled: self.osc52_enabled,
+            ssh_mux_enabled: self.ssh_mux_enabled,
             notify_secs: self.notify_secs,
         }
     }
@@ -296,6 +312,7 @@ impl WorkspaceConfig {
         self.font_desc = norm.font_desc;
         self.scrollback_lines = norm.scrollback_lines;
         self.osc52_enabled = norm.osc52_enabled;
+        self.ssh_mux_enabled = norm.ssh_mux_enabled;
         self.notify_secs = norm.notify_secs;
     }
 }
@@ -313,6 +330,7 @@ pub fn normalize_prefs(prefs: &UserPrefs) -> UserPrefs {
         font_desc,
         scrollback_lines: prefs.scrollback_lines.clamp(MIN_SCROLLBACK_LINES, MAX_SCROLLBACK_LINES),
         osc52_enabled: prefs.osc52_enabled,
+        ssh_mux_enabled: prefs.ssh_mux_enabled,
         notify_secs: prefs.notify_secs.min(MAX_NOTIFY_SECS),
     }
 }
@@ -324,6 +342,7 @@ fn format_pref_line(key: &str, prefs: &UserPrefs) -> String {
         "font" => format!("font | {}", prefs.font_desc),
         "scrollback" => format!("scrollback | {}", prefs.scrollback_lines),
         "osc52" => format!("osc52 | {}", if prefs.osc52_enabled { "on" } else { "off" }),
+        "ssh-mux" => format!("ssh-mux | {}", if prefs.ssh_mux_enabled { "on" } else { "off" }),
         _ => format!("notify-secs | {}", prefs.notify_secs),
     }
 }
@@ -340,7 +359,7 @@ fn managed_key_index(line: &str) -> Option<usize> {
 
 pub fn update_config_content(existing: &str, prefs: &UserPrefs) -> String {
     let norm = normalize_prefs(prefs);
-    let mut seen = [false; 6];
+    let mut seen = [false; MANAGED_PREF_KEYS.len()];
     let mut lines = Vec::new();
     for raw_line in existing.lines() {
         if let Some(idx) = managed_key_index(raw_line) {
@@ -403,6 +422,8 @@ mod tests {
         assert_eq!(config.scrollback_lines, 15_000);
         assert_eq!(config.locale, UiLocale::Auto);
         assert!(config.osc52_enabled);
+        assert!(!config.ssh_mux_enabled);
+        assert!(config.ssh_mux_hosts.is_empty());
         assert_eq!(config.notify_secs, 15);
     }
 
@@ -414,12 +435,14 @@ mod tests {
             "startup | work\n",
             "startup-ssh | devbox | work queue\n",
             "watch | monitored\n",
+            "ssh-mux-host | bastion\n",
         );
         let config = WorkspaceConfig::parse(text, Path::new("test.conf"));
         assert_eq!(config.profile("work").directory, "/work folder");
         assert_eq!(config.new_tab(), Tab::local("work"));
         assert_eq!(config.startup, [Tab::local("work"), Tab::remote("devbox", Some("work queue"))]);
         assert_eq!(config.watch, ["monitored"]);
+        assert_eq!(config.ssh_mux_hosts, ["bastion"]);
     }
 
     #[test]
@@ -434,30 +457,48 @@ mod tests {
 
     #[test]
     fn parses_v1_pipe_preferences_with_clamping_and_validation() {
-        let text = concat!(
-            "font | JetBrains Mono 11\n",
-            "scrollback | 999999\n",
-            "locale | ru\n",
-            "osc52 | off\n",
-            "notify-secs | 9999\n",
-        );
+        let text = "font | JetBrains Mono 11\nscrollback | 999999\nlocale | ru\nosc52 | off\nssh-mux | on\nnotify-secs | 9999\n";
         let cfg = WorkspaceConfig::parse(text, Path::new("test.conf"));
         assert_eq!(cfg.font_desc, "JetBrains Mono 11");
         assert_eq!(cfg.scrollback_lines, MAX_SCROLLBACK_LINES);
         assert_eq!(cfg.locale, UiLocale::Ru);
-        assert!(!cfg.osc52_enabled);
-        assert_eq!(cfg.notify_secs, MAX_NOTIFY_SECS);
+        assert!(!cfg.osc52_enabled && cfg.ssh_mux_enabled && cfg.notify_secs == MAX_NOTIFY_SECS);
+    }
 
-        let low = WorkspaceConfig::parse("scrollback | 10\nosc52 | 1\nnotify-secs | 0\n", Path::new("test.conf"));
+    #[test]
+    fn validates_lower_bounds_and_invalid_pipe_preferences() {
+        let low = WorkspaceConfig::parse("scrollback | 10\nosc52 | 1\nssh-mux | 0\nnotify-secs | 0\n", Path::new("test.conf"));
         assert_eq!(low.scrollback_lines, MIN_SCROLLBACK_LINES);
-        assert!(low.osc52_enabled);
-        assert_eq!(low.notify_secs, 0);
+        assert!(low.osc52_enabled && !low.ssh_mux_enabled && low.notify_secs == 0);
 
-        let bad = WorkspaceConfig::parse("font |   \nscrollback | abc\nlocale | fr\nosc52 | maybe\n", Path::new("test.conf"));
+        let bad = WorkspaceConfig::parse("font |   \nscrollback | abc\nlocale | fr\nosc52 | maybe\nssh-mux | invalid\n", Path::new("test.conf"));
         assert_eq!(bad.font_desc, DEFAULT_FONT_DESC);
         assert_eq!(bad.scrollback_lines, DEFAULT_SCROLLBACK_LINES);
-        assert_eq!(bad.locale, UiLocale::Auto);
-        assert!(bad.osc52_enabled);
+        assert!(bad.locale == UiLocale::Auto && bad.osc52_enabled && !bad.ssh_mux_enabled);
+    }
+
+    fn assert_preserved_config_lines(saved: &str) {
+        for expected in [
+            "# Top comment\n", "local | work | Workspace | ◇ | ~/projects\n",
+            "monitor | mon | Top | 📈 | ~\n", "startup | work\n",
+            "startup-ssh | devbox | main\n", "watch | devbox\n",
+            "ssh-mux-host | bastion\n", "briefs | ~/notes\n", "mi-root | ~/code\n",
+            "# theme | dark\n",
+        ] {
+            assert!(saved.contains(expected), "missing {expected}");
+        }
+    }
+
+    fn assert_reparsed_roundtrip(saved: &str, path: &Path) {
+        let reparsed = WorkspaceConfig::parse(saved, path);
+        assert_eq!(reparsed.theme, Some(ThemeMode::Light));
+        assert_eq!(reparsed.locale, UiLocale::En);
+        assert_eq!(reparsed.font_desc, "IBM Plex Mono 11");
+        assert_eq!(reparsed.scrollback_lines, 30_000);
+        assert!(!reparsed.osc52_enabled && reparsed.ssh_mux_enabled);
+        assert_eq!(reparsed.ssh_mux_hosts, ["bastion"]);
+        assert_eq!(reparsed.notify_secs, 45);
+        assert_eq!(reparsed.watch, ["devbox"]);
     }
 
     #[test]
@@ -466,49 +507,21 @@ mod tests {
         let path = dir.join("config.conf");
         let _ = fs::remove_file(&path);
         let initial = concat!(
-            "# Top comment\n",
-            "local | work | Workspace | ◇ | ~/projects\n",
-            "monitor | mon | Top | 📈 | ~\n",
-            "startup | work\n",
-            "startup-ssh | devbox | main\n",
-            "watch | devbox\n",
-            "briefs | ~/notes\n",
-            "mi-root | ~/code\n",
-            "# theme | dark\n",
-            "theme | dark\n",
+            "# Top comment\nlocal | work | Workspace | ◇ | ~/projects\n",
+            "monitor | mon | Top | 📈 | ~\nstartup | work\nstartup-ssh | devbox | main\n",
+            "watch | devbox\nssh-mux-host | bastion\nbriefs | ~/notes\nmi-root | ~/code\n",
+            "# theme | dark\ntheme | dark\n",
         );
         fs::create_dir_all(&dir).unwrap();
         fs::write(&path, initial).unwrap();
-
         let prefs = UserPrefs {
-            theme: ThemeMode::Light,
-            locale: UiLocale::En,
-            font_desc: "IBM Plex Mono 11".to_owned(),
-            scrollback_lines: 30_000,
-            osc52_enabled: false,
-            notify_secs: 45,
+            theme: ThemeMode::Light, locale: UiLocale::En, font_desc: "IBM Plex Mono 11".into(),
+            scrollback_lines: 30_000, osc52_enabled: false, ssh_mux_enabled: true, notify_secs: 45,
         };
         save_user_preferences(&path, &prefs).unwrap();
         let saved = fs::read_to_string(&path).unwrap();
-        assert!(saved.contains("# Top comment\n"));
-        assert!(saved.contains("local | work | Workspace | ◇ | ~/projects\n"));
-        assert!(saved.contains("monitor | mon | Top | 📈 | ~\n"));
-        assert!(saved.contains("startup | work\n"));
-        assert!(saved.contains("startup-ssh | devbox | main\n"));
-        assert!(saved.contains("watch | devbox\n"));
-        assert!(saved.contains("briefs | ~/notes\n"));
-        assert!(saved.contains("mi-root | ~/code\n"));
-        assert!(saved.contains("# theme | dark\n"));
-
-        let reparsed = WorkspaceConfig::parse(&saved, &path);
-        assert_eq!(reparsed.theme, Some(ThemeMode::Light));
-        assert_eq!(reparsed.locale, UiLocale::En);
-        assert_eq!(reparsed.font_desc, "IBM Plex Mono 11");
-        assert_eq!(reparsed.scrollback_lines, 30_000);
-        assert!(!reparsed.osc52_enabled);
-        assert_eq!(reparsed.notify_secs, 45);
-        assert_eq!(reparsed.watch, ["devbox"]);
-
+        assert_preserved_config_lines(&saved);
+        assert_reparsed_roundtrip(&saved, &path);
         let _ = fs::remove_file(&path);
         let _ = fs::remove_dir(&dir);
     }

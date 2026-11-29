@@ -7,6 +7,6 @@ pub mod ffi;
 pub mod json_lite;
 pub mod paths; pub mod pinned_tunnels;
 pub mod platform;
-pub mod ssh_config; pub mod ssh_tunnel;
+pub mod ssh_config; pub mod ssh_mux; pub mod ssh_tunnel;
 pub(crate) mod updater;
 pub(crate) mod updater_manifest;

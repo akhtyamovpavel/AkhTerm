@@ -67,7 +67,12 @@ impl Default for SshTunnelManager {
     }
 }
 
-pub fn build_tunnel_argv(local_port: u16, remote_port: u16, route_args: &[String]) -> Vec<String> {
+fn build_tunnel_argv_with_cwd(
+    local_port: u16,
+    remote_port: u16,
+    route_args: &[String],
+    cwd: &Path,
+) -> Vec<String> {
     let forward = format!("127.0.0.1:{local_port}:127.0.0.1:{remote_port}");
     let mut argv = vec![
         "-N".to_owned(),
@@ -79,13 +84,16 @@ pub fn build_tunnel_argv(local_port: u16, remote_port: u16, route_args: &[String
         "ServerAliveInterval=15".to_owned(),
         "-o".to_owned(),
         "ServerAliveCountMax=3".to_owned(),
-        "-o".to_owned(),
-        "ControlMaster=no".to_owned(),
-        "-L".to_owned(),
-        forward,
     ];
+    argv.extend(crate::ssh_mux::route_mux_args(route_args, cwd));
+    argv.extend(["-L".to_owned(), forward]);
     argv.extend(route_args.iter().cloned());
     argv
+}
+
+#[cfg(test)]
+pub fn build_tunnel_argv(local_port: u16, remote_port: u16, route_args: &[String]) -> Vec<String> {
+    build_tunnel_argv_with_cwd(local_port, remote_port, route_args, Path::new("/"))
 }
 
 pub fn pick_local_port_avoiding(preferred: u16, reserved: &[u16]) -> io::Result<u16> {
@@ -225,7 +233,7 @@ impl SshTunnelManager {
     }
 
     fn spawn_for_route(&self, route: &SshRoute, local_port: u16, remote_port: u16) -> io::Result<Child> {
-        let argv = build_tunnel_argv(local_port, remote_port, route.transport_args());
+        let argv = build_tunnel_argv_with_cwd(local_port, remote_port, route.transport_args(), route.working_dir());
         #[cfg(test)]
         if let Some((prog, args)) = &self.test_spawn {
             let _ = &argv;

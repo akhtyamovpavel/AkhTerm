@@ -121,6 +121,9 @@ struct SettingsWidgets {
     osc52_lbl: *mut GtkWidget,
     osc52_switch: *mut GtkWidget,
     osc52_hint: *mut GtkWidget,
+    ssh_mux_lbl: *mut GtkWidget,
+    ssh_mux_switch: *mut GtkWidget,
+    ssh_mux_hint: *mut GtkWidget,
     notify_lbl: *mut GtkWidget,
     notify_spin: *mut GtkWidget,
     notify_hint: *mut GtkWidget,
@@ -167,6 +170,10 @@ impl SettingsDialog {
 
     pub fn osc52_switch(&self) -> *mut GtkWidget {
         self.state.widgets.osc52_switch
+    }
+
+    pub fn ssh_mux_switch(&self) -> *mut GtkWidget {
+        self.state.widgets.ssh_mux_switch
     }
 
     pub fn notify_spin(&self) -> *mut GtkWidget {
@@ -299,13 +306,18 @@ fn fill_settings_grid(
     let (locale_lbl, locale_combo) = add_combo_row(grid, 1, ui_text::settings_locale());
     let (font_lbl, font_entry) = add_font_row(grid, 2, &prefs.font_desc);
     let (scrollback_lbl, scrollback_spin) = add_scrollback_row(grid, 3, prefs.scrollback_lines);
-    let (osc52_lbl, osc52_switch, osc52_hint) = add_osc52_row(grid, 4);
-    let (notify_lbl, notify_spin, notify_hint) = add_notify_row(grid, 5, prefs.notify_secs);
+    let (osc52_lbl, osc52_switch, osc52_hint) = add_switch_row(
+        grid, 4, ui_text::settings_osc52(), ui_text::settings_osc52_hint(),
+    );
+    let (ssh_mux_lbl, ssh_mux_switch, ssh_mux_hint) = add_switch_row(
+        grid, 5, ui_text::settings_ssh_mux(), ui_text::settings_ssh_mux_hint(),
+    );
+    let (notify_lbl, notify_spin, notify_hint) = add_notify_row(grid, 6, prefs.notify_secs);
     SettingsWidgets {
         window, title_lbl, subtitle_lbl, theme_lbl, theme_combo, locale_lbl, locale_combo,
         font_lbl, font_entry, scrollback_lbl, scrollback_spin, osc52_lbl, osc52_switch,
-        osc52_hint, notify_lbl, notify_spin, notify_hint, about_btn, close_btn, hooks_section,
-        remote_section,
+        osc52_hint, ssh_mux_lbl, ssh_mux_switch, ssh_mux_hint, notify_lbl, notify_spin,
+        notify_hint, about_btn, close_btn, hooks_section, remote_section,
     }
 }
 
@@ -327,8 +339,13 @@ fn add_scrollback_row(grid: *mut GtkWidget, row: c_int, lines: usize) -> (*mut G
     (lbl, spin)
 }
 
-fn add_osc52_row(grid: *mut GtkWidget, row: c_int) -> (*mut GtkWidget, *mut GtkWidget, *mut GtkWidget) {
-    let (lbl, bx, sw, hint) = build_osc52_row();
+fn add_switch_row(
+    grid: *mut GtkWidget,
+    row: c_int,
+    title: &CStr,
+    hint_text: &CStr,
+) -> (*mut GtkWidget, *mut GtkWidget, *mut GtkWidget) {
+    let (lbl, bx, sw, hint) = build_switch_row(title, hint_text);
     attach_grid_row(grid, row, lbl, bx);
     (lbl, sw, hint)
 }
@@ -447,11 +464,14 @@ fn build_scrollback_row(lines: usize) -> (*mut GtkWidget, *mut GtkWidget) {
     (lbl, spin)
 }
 
-fn build_osc52_row() -> (*mut GtkWidget, *mut GtkWidget, *mut GtkWidget, *mut GtkWidget) {
-    let lbl = make_left_label(ui_text::settings_osc52(), "settings-key");
+fn build_switch_row(
+    title: &CStr,
+    hint_text: &CStr,
+) -> (*mut GtkWidget, *mut GtkWidget, *mut GtkWidget, *mut GtkWidget) {
+    let lbl = make_left_label(title, "settings-key");
     let bx = unsafe { gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10) };
     let sw = unsafe { gtk_switch_new() };
-    let hint = make_left_label(ui_text::settings_osc52_hint(), "settings-hint");
+    let hint = make_left_label(hint_text, "settings-hint");
     unsafe {
         gtk_widget_set_valign(sw, GTK_ALIGN_CENTER);
         gtk_label_set_line_wrap(hint, 1);
@@ -500,6 +520,7 @@ fn populate_initial_values(state: &SettingsState, prefs: &UserPrefs) {
         gtk_entry_set_text(w.font_entry, font_c.as_ptr());
         gtk_spin_button_set_value(w.scrollback_spin, prefs.scrollback_lines as f64);
         gtk_switch_set_active(w.osc52_switch, c_int::from(prefs.osc52_enabled));
+        gtk_switch_set_active(w.ssh_mux_switch, c_int::from(prefs.ssh_mux_enabled));
         gtk_spin_button_set_value(w.notify_spin, prefs.notify_secs as f64);
     }
     state.updating.set(false);
@@ -557,6 +578,7 @@ fn read_prefs_from_widgets(w: &SettingsWidgets) -> UserPrefs {
     let locale = UiLocale::from_config(&read_combo_id(w.locale_combo)).unwrap_or_default();
     let scrollback = unsafe { gtk_spin_button_get_value_as_int(w.scrollback_spin) };
     let osc52 = unsafe { gtk_switch_get_active(w.osc52_switch) } != 0;
+    let ssh_mux = unsafe { gtk_switch_get_active(w.ssh_mux_switch) } != 0;
     let notify = unsafe { gtk_spin_button_get_value_as_int(w.notify_spin) };
     normalize_prefs(&UserPrefs {
         theme,
@@ -564,6 +586,7 @@ fn read_prefs_from_widgets(w: &SettingsWidgets) -> UserPrefs {
         font_desc: read_entry_text(w.font_entry),
         scrollback_lines: scrollback.max(0) as usize,
         osc52_enabled: osc52,
+        ssh_mux_enabled: ssh_mux,
         notify_secs: notify.max(0) as u64,
     })
 }
@@ -595,6 +618,8 @@ fn refresh_text_labels(w: &SettingsWidgets) {
 fn refresh_hint_and_action_labels(w: &SettingsWidgets) {
     set_lbl_cstr(w.osc52_lbl, ui_text::settings_osc52());
     set_lbl_cstr(w.osc52_hint, ui_text::settings_osc52_hint());
+    set_lbl_cstr(w.ssh_mux_lbl, ui_text::settings_ssh_mux());
+    set_lbl_cstr(w.ssh_mux_hint, ui_text::settings_ssh_mux_hint());
     set_lbl_cstr(w.notify_lbl, ui_text::settings_notify_secs());
     set_lbl_cstr(w.notify_hint, ui_text::settings_notify_hint());
     unsafe {
@@ -624,6 +649,7 @@ fn connect_settings_signals(state: &Rc<SettingsState>) {
     connect_state_signal(w.font_entry, c"changed", on_widget_changed as *const c_void, state);
     connect_state_signal(w.scrollback_spin, c"value-changed", on_widget_changed as *const c_void, state);
     connect_state_signal(w.osc52_switch, c"notify::active", on_switch_active as *const c_void, state);
+    connect_state_signal(w.ssh_mux_switch, c"notify::active", on_switch_active as *const c_void, state);
     connect_state_signal(w.notify_spin, c"value-changed", on_widget_changed as *const c_void, state);
     connect_state_signal(w.about_btn, c"clicked", on_about_clicked as *const c_void, state);
     connect_state_signal(w.close_btn, c"clicked", on_close_clicked as *const c_void, state);
@@ -779,6 +805,7 @@ mod tests {
         unsafe {
             gtk_entry_set_text(dlg.font_entry(), c"IBM Plex Mono 12".as_ptr());
             gtk_switch_set_active(dlg.osc52_switch(), 0);
+            gtk_switch_set_active(dlg.ssh_mux_switch(), 1);
             gtk_spin_button_set_value(dlg.scrollback_spin(), 32000.0);
             gtk_spin_button_set_value(dlg.notify_spin(), 45.0);
         }
@@ -790,12 +817,14 @@ mod tests {
         assert_eq!(last.locale, UiLocale::En);
         assert_eq!(last.font_desc, "IBM Plex Mono 12");
         assert!(!last.osc52_enabled);
+        assert!(last.ssh_mux_enabled);
         assert_eq!(last.scrollback_lines, 32000);
         assert_eq!(last.notify_secs, 45);
         let disk = std::fs::read_to_string(cfg_path).unwrap();
         assert!(disk.contains("local | dev | ~/work"));
         assert!(disk.contains("font | IBM Plex Mono 12"));
         assert!(disk.contains("osc52 | off"));
+        assert!(disk.contains("ssh-mux | on"));
     }
 
     #[test]

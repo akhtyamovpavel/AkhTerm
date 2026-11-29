@@ -264,12 +264,11 @@ fn ssh_base_argv(host: &str) -> Vec<String> {
         "-oConnectTimeout=10",
         "-oServerAliveInterval=15",
         "-oServerAliveCountMax=3",
-        "-oControlPath=none",
-        "--",
     ]
     .map(str::to_owned)
     .to_vec();
-    argv.push(host.to_owned());
+    argv.extend(crate::ssh_mux::interactive_mux_args(host));
+    argv.extend(["--".to_owned(), host.to_owned()]);
     argv
 }
 
