@@ -60,6 +60,7 @@ fn dispatch_pane_ops(req: CtlRequest) -> CtlResponse {
         CtlRequest::Checkpoint { pane_id, label } => handle_checkpoint(pane_id.as_deref(), label.as_deref()),
         CtlRequest::SetBadge { pane_id, text } => handle_set_badge(&pane_id, text),
         CtlRequest::Preview { pane_id, path, content, title } => handle_preview(pane_id.as_deref(), path, content, title),
+        CtlRequest::GuardCheck { pane_id, tool, target, reset, cost_check } => handle_guard_check(pane_id.as_deref(), &tool, target.as_deref(), reset, cost_check),
         _ => err_msg("unsupported v2 request"),
     }
 }
@@ -250,6 +251,32 @@ fn handle_preview(pane_id: Option<&str>, path: Option<String>, content: Option<S
     };
     crate::markdown::open_local(p, origin);
     ok_msg(format!("opened {}", p.display()))
+}
+
+fn sync_guard_badge(pid: u64, badge: Option<&str>, footer: Option<&str>) {
+    if pid == 0 {
+        return;
+    }
+    let _ = app_state::with_app_mut(|a| apply_badge_in(a, pid, badge.map(str::to_owned)));
+    if let Some(msg) = footer {
+        app_state::set_footer_message(msg);
+    }
+    topbar::refresh_ui();
+}
+
+fn resolve_guard_pid(pane_id: Option<&str>) -> u64 {
+    if let Ok((_, id, _)) = resolve_pane_target(pane_id) {
+        return id;
+    }
+    pane_id.and_then(parse_pane_id_num).unwrap_or(0)
+}
+
+fn handle_guard_check(pane_id: Option<&str>, tool: &str, target: Option<&str>, reset: bool, cost_check: bool) -> CtlResponse {
+    let pid = resolve_guard_pid(pane_id);
+    match crate::loop_guard::evaluate_ctl_guard(pid, tool, target, reset, cost_check) {
+        Ok(msg) => { if reset { sync_guard_badge(pid, None, None); } ok_msg(msg) }
+        Err(msg) => { sync_guard_badge(pid, Some("⚠ Guard"), Some(&msg)); err_msg(msg) }
+    }
 }
 
 #[cfg(test)]

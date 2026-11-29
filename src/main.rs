@@ -8,16 +8,24 @@ pub(crate) mod files;
 mod markdown;
 #[path = "telemetry/port_radar.rs"]
 pub(crate) mod port_radar;
+#[path = "telemetry/budget_guard.rs"]
+pub(crate) mod budget_guard;
+#[path = "telemetry/loop_guard.rs"]
+pub(crate) mod loop_guard;
 #[path = "ui/ports_ui.rs"]
 pub(crate) mod ports_ui;
 #[path = "terminal/gutter_ticks.rs"]
 pub(crate) mod gutter_ticks;
 #[path = "terminal/osc_ext.rs"]
 pub(crate) mod osc_ext;
+#[path = "terminal/paste_guard.rs"]
+pub(crate) mod paste_guard;
 #[path = "swarm/pr_ci.rs"]
 pub(crate) mod pr_ci;
 #[path = "swarm/pr_ci_ui.rs"]
 pub(crate) mod pr_ci_ui;
+#[path = "sys/secret_redact.rs"]
+pub(crate) mod secret_redact;
 #[path = "terminal/shell_integration.rs"]
 pub(crate) mod shell_integration;
 #[path = "ui/shell_section.rs"]
@@ -406,6 +414,7 @@ fn run_app() {
     ssh_mux::set_enabled(config.ssh_mux_enabled);
     ssh_mux::set_hosts(&config.ssh_mux_hosts);
     pr_ci::apply_global_pref(config.pr_ci_enabled);
+    budget_guard::sync_global_config(&config.guard);
     let initial_theme = theme_mode::load_initial_theme(config.theme);
     init_gtk_theme(initial_theme);
     assemble_and_install(config, initial_theme);

@@ -469,7 +469,9 @@ fn collect_tokens_view(
             registry: (!s.pane_registry.is_empty()).then_some(&s.pane_registry),
         }
     }).collect();
-    (app.tokens_menu, pane_radar::build_panes_tokens_view(&sources, app.theme_mode, now))
+    let mut view = pane_radar::build_panes_tokens_view(&sources, app.theme_mode, now);
+    crate::budget_guard::apply_app_budgets(app, &mut view);
+    (app.tokens_menu, view)
 }
 
 #[cfg(test)]

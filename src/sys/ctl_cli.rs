@@ -420,6 +420,9 @@ fn handle_response(resp: &CtlResponse, json_output: bool) -> ExitCode {
         }
         CtlResponse::Capture { lines, .. } => print_capture_lines(lines),
         CtlResponse::Error { message } => {
+            if let Some(code) = v2::exit_code_for_error(message) {
+                return code;
+            }
             eprintln!("akhterm: {message}");
             ExitCode::FAILURE
         }

@@ -155,7 +155,8 @@ pub fn format_capture_markdown(meta: &CaptureMeta<'_>, raw_output: &str) -> Stri
     let host = if meta.ssh_host.is_empty() { "local" } else { meta.ssh_host };
     let dir = if meta.cwd.is_empty() { "~".to_owned() } else { shorten_home(meta.cwd) };
     let ts_label = format_utc_timestamp(meta.timestamp_secs);
-    let lines = tail_non_empty_lines(raw_output, CAPTURE_MAX_LINES);
+    let scrubbed = crate::secret_redact::scrub_for_export(raw_output);
+    let lines = tail_non_empty_lines(&scrubbed, CAPTURE_MAX_LINES);
     let fence = code_fence_for(&lines);
     let body = if lines.is_empty() {
         "(вывод терминала пуст)".to_owned()
