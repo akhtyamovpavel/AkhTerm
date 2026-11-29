@@ -16,11 +16,38 @@ pub const MAX_PAIR_FAILURES: u32 = 5;
 pub const PAIR_LOCKOUT_SECS: u64 = 60;
 const MAX_DEVICES: usize = 32;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TokenScope {
+    ReadOnly,
+    Approve,
+    #[default]
+    Full,
+}
+
+impl TokenScope {
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "readonly" | "read_only" | "read" => Self::ReadOnly,
+            "approve" => Self::Approve,
+            _ => Self::Full,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "readonly",
+            Self::Approve => "approve",
+            Self::Full => "full",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PairedDevice {
     pub device_id: String,
     pub device_name: String,
     pub platform: String,
+    pub scope: TokenScope,
     pub token_hash: String,
     pub created_unix: u64,
     pub last_seen_unix: u64,
@@ -111,11 +138,23 @@ impl RemoteAuthStore {
         Ok(code)
     }
 
+    #[cfg(test)]
     pub fn complete_pairing(
         &mut self,
         code: &str,
         device_name: &str,
         platform: &str,
+        now: Instant,
+    ) -> Result<(PairedDevice, String), PairError> {
+        self.complete_pairing_scoped(code, device_name, platform, TokenScope::Full, now)
+    }
+
+    pub fn complete_pairing_scoped(
+        &mut self,
+        code: &str,
+        device_name: &str,
+        platform: &str,
+        scope: TokenScope,
         now: Instant,
     ) -> Result<(PairedDevice, String), PairError> {
         if self.locked_until.is_some_and(|until| now < until) {
@@ -125,7 +164,7 @@ impl RemoteAuthStore {
         self.pairing = None;
         self.fail_count = 0;
         self.locked_until = None;
-        self.mint_device(device_name, platform)
+        self.mint_device(device_name, platform, scope)
     }
 
     fn verify_pairing_code(&mut self, code: &str, now: Instant) -> Result<(), PairError> {
@@ -154,7 +193,7 @@ impl RemoteAuthStore {
         Err(PairError::InvalidCode)
     }
 
-    fn mint_device(&mut self, device_name: &str, platform: &str) -> Result<(PairedDevice, String), PairError> {
+    fn mint_device(&mut self, device_name: &str, platform: &str, scope: TokenScope) -> Result<(PairedDevice, String), PairError> {
         let raw_token = random_hex(32).map_err(|e| PairError::Internal(e.to_string()))?;
         let id_hex = random_hex(6).map_err(|e| PairError::Internal(e.to_string()))?;
         let now_u = unix_now();
@@ -162,6 +201,7 @@ impl RemoteAuthStore {
             device_id: format!("dev-{id_hex}"),
             device_name: sanitize_label(device_name, "Mobile Device", 64),
             platform: sanitize_label(platform, "android", 24).to_ascii_lowercase(),
+            scope,
             token_hash: sha256_hex(raw_token.as_bytes()),
             created_unix: now_u,
             last_seen_unix: now_u,
@@ -174,7 +214,12 @@ impl RemoteAuthStore {
         Ok((dev, raw_token))
     }
 
+    #[cfg(test)]
     pub fn verify_token(&mut self, raw_token: &str) -> Option<String> {
+        self.verify_token_scoped(raw_token).map(|(id, _)| id)
+    }
+
+    pub fn verify_token_scoped(&mut self, raw_token: &str) -> Option<(String, TokenScope)> {
         let trimmed = raw_token.trim();
         if trimmed.len() < 32 {
             return None;
@@ -185,7 +230,7 @@ impl RemoteAuthStore {
             .iter_mut()
             .find(|d| ct_eq(d.token_hash.as_bytes(), digest.as_bytes()))?;
         found.last_seen_unix = unix_now();
-        Some(found.device_id.clone())
+        Some((found.device_id.clone(), found.scope))
     }
 
     pub fn revoke_device(&mut self, device_id: &str) -> bool {
@@ -215,6 +260,7 @@ fn device_to_json(d: &PairedDevice) -> JsonVal {
         ("device_id".into(), JsonVal::Str(d.device_id.clone())),
         ("device_name".into(), JsonVal::Str(d.device_name.clone())),
         ("platform".into(), JsonVal::Str(d.platform.clone())),
+        ("scope".into(), JsonVal::Str(d.scope.as_str().into())),
         ("token_hash".into(), JsonVal::Str(d.token_hash.clone())),
         ("created_unix".into(), JsonVal::Number(d.created_unix.to_string())),
         ("last_seen_unix".into(), JsonVal::Number(d.last_seen_unix.to_string())),
@@ -226,6 +272,7 @@ fn device_from_json(v: &JsonVal) -> Option<PairedDevice> {
         device_id: v.get("device_id")?.as_str()?.to_owned(),
         device_name: v.get("device_name")?.as_str()?.to_owned(),
         platform: v.get("platform").and_then(JsonVal::as_str).unwrap_or("android").to_owned(),
+        scope: v.get("scope").and_then(JsonVal::as_str).map(TokenScope::parse).unwrap_or_default(),
         token_hash: v.get("token_hash")?.as_str()?.to_owned(),
         created_unix: v.get("created_unix").and_then(JsonVal::as_u64).unwrap_or(0),
         last_seen_unix: v.get("last_seen_unix").and_then(JsonVal::as_u64).unwrap_or(0),
@@ -293,6 +340,43 @@ extern "C" {
     fn freeifaddrs(ifa: *mut IfAddrs);
 }
 
+pub fn is_tailscale_ipv4(ip: Ipv4Addr) -> bool {
+    let [a, b, ..] = ip.octets();
+    a == 100 && (64..=127).contains(&b)
+}
+
+fn iface_priority(cand: &BindCandidate) -> u8 {
+    let is_ts_ip = cand.ip.parse::<Ipv4Addr>().is_ok_and(is_tailscale_ipv4);
+    if cand.iface.starts_with("tailscale") || is_ts_ip {
+        0
+    } else if cand.iface.starts_with("wg") {
+        1
+    } else if cand.is_vpn {
+        2
+    } else if cand.ip != "127.0.0.1" {
+        3
+    } else {
+        4
+    }
+}
+
+pub fn preferred_qr_host_from(bind_ip: &str, cands: &[BindCandidate]) -> String {
+    if bind_ip != "0.0.0.0" && bind_ip != "::" && !bind_ip.is_empty() {
+        return bind_ip.to_owned();
+    }
+    let mut ordered: Vec<&BindCandidate> = cands.iter().collect();
+    ordered.sort_by_key(|c| iface_priority(c));
+    ordered
+        .into_iter()
+        .find(|c| iface_priority(c) < 4)
+        .map(|c| c.ip.clone())
+        .unwrap_or_else(|| bind_ip.to_owned())
+}
+
+pub fn preferred_qr_host(bind_ip: &str) -> String {
+    preferred_qr_host_from(bind_ip, &detect_bind_candidates())
+}
+
 fn is_vpn_iface(name: &str) -> bool {
     name.starts_with("wg") || name.starts_with("tailscale") || name.starts_with("tun") || name.starts_with("zt")
 }
@@ -314,7 +398,7 @@ fn read_ifaddr_ipv4(node: &IfAddrs) -> Option<BindCandidate> {
         return None;
     }
     let iface = unsafe { CStr::from_ptr(node.ifa_name) }.to_string_lossy().into_owned();
-    Some(BindCandidate { is_vpn: is_vpn_iface(&iface), iface, ip: ip.to_string() })
+    Some(BindCandidate { is_vpn: is_vpn_iface(&iface) || is_tailscale_ipv4(ip), iface, ip: ip.to_string() })
 }
 
 pub fn detect_bind_candidates() -> Vec<BindCandidate> {
@@ -336,7 +420,7 @@ pub fn detect_bind_candidates() -> Vec<BindCandidate> {
     if !out.iter().any(|c| c.ip == "127.0.0.1") {
         out.push(BindCandidate { iface: "lo".into(), ip: "127.0.0.1".into(), is_vpn: false });
     }
-    out.sort_by_key(|c| if c.is_vpn { 0 } else if c.ip != "127.0.0.1" { 1 } else { 2 });
+    out.sort_by_key(iface_priority);
     out
 }
 

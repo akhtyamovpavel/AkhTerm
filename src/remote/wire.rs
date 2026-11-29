@@ -306,6 +306,7 @@ fn dispatch_bridge(req: RemoteBridgeRequest) -> RemoteBridgeResponse {
         RemoteBridgeRequest::Send { pane_id, text, enter } => handle_send(&pane_id, &text, enter),
         RemoteBridgeRequest::Key { pane_id, key } => handle_key(&pane_id, key),
         RemoteBridgeRequest::Focus { pane_id } => handle_focus_req(&pane_id),
+        RemoteBridgeRequest::V2(v2) => crate::remote_api_v2::dispatch_v2_bridge(v2),
     }
 }
 
@@ -471,7 +472,7 @@ fn find_pane_vte_and_kind(pane_id: &str) -> Result<(*mut GtkWidget, Option<Appro
     .ok_or_else(|| format!("pane not found: {pane_id}"))
 }
 
-fn feed_bytes(vte: *mut GtkWidget, bytes: &[u8]) {
+pub(crate) fn feed_bytes(vte: *mut GtkWidget, bytes: &[u8]) {
     if !vte.is_null() && !bytes.is_empty() {
         unsafe { vte_terminal_feed_child(vte, bytes.as_ptr().cast::<c_char>(), bytes.len() as isize) };
     }

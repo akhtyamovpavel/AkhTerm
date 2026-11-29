@@ -16,20 +16,30 @@ import okhttp3.sse.EventSources
 import org.akhterm.mobile.data.model.ApprovalAction
 import org.akhterm.mobile.data.model.ApproveRequest
 import org.akhterm.mobile.data.model.ApproveResponse
+import org.akhterm.mobile.data.model.BroadcastRequest
+import org.akhterm.mobile.data.model.BroadcastResponse
+import org.akhterm.mobile.data.model.CheckpointsResponse
+import org.akhterm.mobile.data.model.DevicesListResponse
+import org.akhterm.mobile.data.model.DispatchRequest
+import org.akhterm.mobile.data.model.DispatchResponse
 import org.akhterm.mobile.data.model.ErrorResponse
 import org.akhterm.mobile.data.model.FocusResponse
 import org.akhterm.mobile.data.model.HealthResponse
+import org.akhterm.mobile.data.model.HealthV2Response
 import org.akhterm.mobile.data.model.PairRequest
 import org.akhterm.mobile.data.model.PairResponse
 import org.akhterm.mobile.data.model.PairedCredentials
+import org.akhterm.mobile.data.model.PaneDiffResponse
 import org.akhterm.mobile.data.model.PaneTailResponse
 import org.akhterm.mobile.data.model.RemoteJson
 import org.akhterm.mobile.data.model.RemoteStatusResponse
+import org.akhterm.mobile.data.model.RevokeDeviceResponse
 import org.akhterm.mobile.data.model.SendKeyRequest
 import org.akhterm.mobile.data.model.SendKeyResponse
 import org.akhterm.mobile.data.model.SendPromptRequest
 import org.akhterm.mobile.data.model.SendPromptResponse
 import org.akhterm.mobile.data.model.TuiKey
+import org.akhterm.mobile.data.model.UndoCheckpointResponse
 import org.akhterm.mobile.data.model.UnpairResponse
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -178,20 +188,80 @@ class RemoteApiClient(
         )
     }
 
+    suspend fun healthV2(baseUrl: String): Result<HealthV2Response> = executeRequest(
+        buildRequest(baseUrl, listOf("api", "v2", "health")) { get() },
+        HealthV2Response.serializer(),
+    )
+
+    suspend fun listDevices(creds: PairedCredentials): Result<DevicesListResponse> = executeRequest(
+        buildRequest(creds.baseUrl, listOf("api", "v2", "devices"), token = creds.token) { get() },
+        DevicesListResponse.serializer(),
+    )
+
+    suspend fun revokeDevice(creds: PairedCredentials, deviceId: String): Result<RevokeDeviceResponse> {
+        val emptyBody = "".toRequestBody(null)
+        return executeRequest(
+            buildRequest(creds.baseUrl, listOf("api", "v2", "devices", deviceId, "revoke"), token = creds.token) {
+                post(emptyBody)
+            },
+            RevokeDeviceResponse.serializer(),
+        )
+    }
+
+    suspend fun dispatchTask(creds: PairedCredentials, request: DispatchRequest): Result<DispatchResponse> {
+        val body = RemoteJson.encodeToString(request).toRequestBody(JSON_MEDIA_TYPE)
+        return executeRequest(
+            buildRequest(creds.baseUrl, listOf("api", "v2", "dispatch"), token = creds.token) { post(body) },
+            DispatchResponse.serializer(),
+        )
+    }
+
+    suspend fun broadcastPrompt(creds: PairedCredentials, request: BroadcastRequest): Result<BroadcastResponse> {
+        val body = RemoteJson.encodeToString(request).toRequestBody(JSON_MEDIA_TYPE)
+        return executeRequest(
+            buildRequest(creds.baseUrl, listOf("api", "v2", "broadcast"), token = creds.token) { post(body) },
+            BroadcastResponse.serializer(),
+        )
+    }
+
+    suspend fun getPaneDiff(creds: PairedCredentials, paneId: String): Result<PaneDiffResponse> = executeRequest(
+        buildRequest(creds.baseUrl, listOf("api", "v2", "panes", paneId, "diff"), token = creds.token) { get() },
+        PaneDiffResponse.serializer(),
+    )
+
+    suspend fun getPaneCheckpoints(creds: PairedCredentials, paneId: String): Result<CheckpointsResponse> = executeRequest(
+        buildRequest(creds.baseUrl, listOf("api", "v2", "panes", paneId, "checkpoints"), token = creds.token) { get() },
+        CheckpointsResponse.serializer(),
+    )
+
+    suspend fun undoPaneCheckpoint(creds: PairedCredentials, paneId: String): Result<UndoCheckpointResponse> {
+        val emptyBody = "".toRequestBody(null)
+        return executeRequest(
+            buildRequest(creds.baseUrl, listOf("api", "v2", "panes", paneId, "checkpoints", "undo"), token = creds.token) {
+                post(emptyBody)
+            },
+            UndoCheckpointResponse.serializer(),
+        )
+    }
+
     fun openEventStream(
         creds: PairedCredentials,
         paneId: String? = null,
+        lastEventId: Long? = null,
         listener: EventSourceListener,
     ): EventSource {
         val query = if (paneId.isNullOrBlank()) emptyMap() else mapOf("pane_id" to paneId)
         val request = buildRequest(
             creds.baseUrl,
-            listOf("api", "v1", "events"),
+            listOf("api", "v2", "events"),
             query = query,
             token = creds.token,
         ) {
             header("Accept", "text/event-stream")
             header("Cache-Control", "no-cache")
+            if (lastEventId != null && lastEventId > 0L) {
+                header("Last-Event-ID", lastEventId.toString())
+            }
             get()
         }
         return eventSourceFactory.newEventSource(request, listener)

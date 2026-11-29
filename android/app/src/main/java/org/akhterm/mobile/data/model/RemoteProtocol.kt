@@ -27,11 +27,13 @@ data class PairRequest(
     val code: String,
     @SerialName("device_name") val deviceName: String,
     val platform: String = "android",
+    val scope: String = "full",
 )
 
 @Serializable
 data class PairResponse(
     @SerialName("device_id") val deviceId: String,
+    val scope: String = "full",
     val token: String,
     @SerialName("host_name") val hostName: String,
     @SerialName("akhterm_version") val akhtermVersion: String,
@@ -224,11 +226,110 @@ data class UnpairResponse(
 )
 
 @Serializable
+data class HealthV2Response(
+    val ok: Boolean,
+    @SerialName("api_version") val apiVersion: Int,
+    @SerialName("supported_versions") val supportedVersions: List<Int> = emptyList(),
+    val capabilities: List<String> = emptyList(),
+    val version: String,
+)
+
+@Serializable
+data class PairedDeviceInfo(
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("device_name") val deviceName: String,
+    val platform: String = "android",
+    val scope: String = "full",
+    @SerialName("created_unix") val createdUnix: Long = 0,
+    @SerialName("last_seen_unix") val lastSeenUnix: Long = 0,
+    @SerialName("is_current") val isCurrent: Boolean = false,
+)
+
+@Serializable
+data class DevicesListResponse(
+    val devices: List<PairedDeviceInfo> = emptyList(),
+)
+
+@Serializable
+data class RevokeDeviceResponse(
+    val ok: Boolean,
+    val revoked: Boolean,
+    @SerialName("device_id") val deviceId: String,
+)
+
+@Serializable
+data class DispatchRequest(
+    val agent: String = "claude",
+    val prompt: String,
+    val title: String = "",
+    val worktree: Boolean = true,
+)
+
+@Serializable
+data class DispatchResponse(
+    val ok: Boolean,
+    val agent: String,
+    val slug: String,
+    val worktree: Boolean,
+)
+
+@Serializable
+data class BroadcastRequest(
+    val prompt: String,
+    val agent: String? = null,
+)
+
+@Serializable
+data class BroadcastResponse(
+    val ok: Boolean,
+    @SerialName("delivered_count") val deliveredCount: Int,
+    @SerialName("pane_ids") val paneIds: List<String> = emptyList(),
+)
+
+@Serializable
+data class PaneDiffResponse(
+    @SerialName("pane_id") val paneId: String,
+    @SerialName("repo_root") val repoRoot: String = "",
+    val branch: String = "",
+    val diff: String = "",
+    val truncated: Boolean = false,
+    val files: List<String> = emptyList(),
+)
+
+@Serializable
+data class CheckpointInfo(
+    @SerialName("ref_name") val refName: String,
+    val sha: String,
+    @SerialName("short_sha") val shortSha: String,
+    @SerialName("timestamp_ms") val timestampMs: Long = 0,
+    val seq: Long = 0,
+    val label: String = "",
+    @SerialName("stat_summary") val statSummary: String = "",
+)
+
+@Serializable
+data class CheckpointsResponse(
+    @SerialName("pane_id") val paneId: String,
+    @SerialName("repo_root") val repoRoot: String = "",
+    val checkpoints: List<CheckpointInfo> = emptyList(),
+)
+
+@Serializable
+data class UndoCheckpointResponse(
+    val ok: Boolean,
+    @SerialName("pane_id") val paneId: String,
+    @SerialName("restored_ref") val restoredRef: String,
+    @SerialName("short_sha") val shortSha: String,
+    @SerialName("safety_ref") val safetyRef: String? = null,
+)
+
+@Serializable
 data class PairedCredentials(
     val baseUrl: String,
     val deviceId: String,
     val token: String,
     val hostName: String,
+    val scope: String = "full",
 )
 
 enum class ConnectionState {

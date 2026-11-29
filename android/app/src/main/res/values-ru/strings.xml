@@ -127,4 +127,11 @@
     <string name="notif_action_reply">Ответить</string>
     <string name="notif_reply_hint">Введите ответ…</string>
     <string name="notif_action_failed">Ошибка действия: %1$s</string>
+    <string name="pane_diff">Дифф</string>
+    <string name="pane_diff_title">Git Diff · %1$s</string>
+    <string name="pane_diff_empty">Рабочее дерево чистое</string>
+    <string name="pane_undo_cp">Откат CP</string>
+    <string name="pane_undo_cp_ok">Восстановлено %1$s</string>
+    <string name="pane_close">Закрыть</string>
+    <string name="pane_truncated">Вывод diff обрезан</string>
 </resources>

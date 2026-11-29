@@ -37,6 +37,8 @@ pub(crate) mod shell_integration;
 #[path = "ui/shell_section.rs"]
 pub(crate) mod shell_section;
 pub(crate) mod remote;
+#[path = "remote/api_v2.rs"]
+pub(crate) mod remote_api_v2;
 mod swarm;
 mod sys;
 mod telemetry;

@@ -9,7 +9,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::remote::auth::{local_hostname, PairedDevice, RemoteAuthStore, PAIRING_TTL_SECS};
+use crate::remote::auth::{local_hostname, preferred_qr_host, PairedDevice, RemoteAuthStore, PAIRING_TTL_SECS};
 use crate::remote::http::{
     read_http_request, route_request, HttpResponse, RemoteBridgeRequest, RemoteBridgeResponse,
     RouteOutcome,
@@ -101,13 +101,15 @@ impl RemoteServer {
             Some((existing, rem)) => (existing.to_owned(), rem),
             None => (guard.start_pairing(now)?, PAIRING_TTL_SECS),
         };
-        Ok((build_qr_pair_url(&self.bind_ip, self.port, &code, &self.host_name), ttl))
+        let host = preferred_qr_host(&self.bind_ip);
+        Ok((build_qr_pair_url(&host, self.port, &code, &self.host_name), ttl))
     }
 
     pub fn rotate_pairing_url(&self) -> io::Result<(String, u64)> {
         let mut guard = self.auth.lock().unwrap_or_else(|e| e.into_inner());
         let code = guard.start_pairing(Instant::now())?;
-        Ok((build_qr_pair_url(&self.bind_ip, self.port, &code, &self.host_name), PAIRING_TTL_SECS))
+        let host = preferred_qr_host(&self.bind_ip);
+        Ok((build_qr_pair_url(&host, self.port, &code, &self.host_name), PAIRING_TTL_SECS))
     }
 
     pub fn list_devices(&self) -> Vec<PairedDevice> {
@@ -198,12 +200,18 @@ fn dispatch_client_http(req: &crate::remote::http::HttpRequest, ctx: &WorkerCtx)
     )
 }
 
-fn attach_sse_client(stream: TcpStream, device_id: String, pane_id: Option<String>, ctx: &WorkerCtx) {
+fn attach_sse_client(
+    stream: TcpStream,
+    device_id: String,
+    pane_id: Option<String>,
+    last_event_id: Option<u64>,
+    ctx: &WorkerCtx,
+) {
     let snap = match enqueue_and_wait(RemoteBridgeRequest::Status, &ctx.queue, ctx.on_wake.as_ref()) {
         RemoteBridgeResponse::Status(s) => Some(encode_status_json(&s)),
         _ => None,
     };
-    let _ = ctx.sse.add_client(stream, device_id, pane_id, snap.as_deref());
+    let _ = ctx.sse.add_client_with_replay(stream, device_id, pane_id, last_event_id, snap.as_deref());
 }
 
 fn handle_tcp_client(mut stream: TcpStream, ctx: &WorkerCtx) {
@@ -215,7 +223,9 @@ fn handle_tcp_client(mut stream: TcpStream, ctx: &WorkerCtx) {
     };
     match dispatch_client_http(&req, ctx) {
         RouteOutcome::Response(resp) => { let _ = resp.write_to(&mut stream); }
-        RouteOutcome::SseSubscribe { device_id, pane_id } => attach_sse_client(stream, device_id, pane_id, ctx),
+        RouteOutcome::SseSubscribe { device_id, pane_id, last_event_id } => {
+            attach_sse_client(stream, device_id, pane_id, last_event_id, ctx);
+        }
     }
 }
 
