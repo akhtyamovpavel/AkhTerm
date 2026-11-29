@@ -283,6 +283,7 @@ fn build_settings_scroll(
 ) -> *mut GtkWidget {
     unsafe {
         let scroll = crate::ffi::gtk_scrolled_window_new(std::ptr::null_mut(), std::ptr::null_mut());
+        crate::ffi::enable_overlay_scrolling(scroll);
         crate::ffi::gtk_scrolled_window_set_policy(
             scroll,
             crate::ffi::GTK_POLICY_NEVER,

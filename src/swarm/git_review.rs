@@ -548,6 +548,7 @@ fn wrap_branch_files_scroll(list: *mut GtkWidget, count: usize) -> *mut GtkWidge
     unsafe {
         let scroll = gtk_scrolled_window_new(ptr::null_mut(), ptr::null_mut());
         gtk_scrolled_window_set_policy(scroll, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        crate::ffi::enable_overlay_scrolling(scroll);
         gtk_scrolled_window_set_min_content_width(scroll, 420);
         gtk_scrolled_window_set_min_content_height(scroll, 220);
         gtk_scrolled_window_set_max_content_height(scroll, 320);

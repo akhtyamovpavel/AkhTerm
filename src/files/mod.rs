@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 //! Domain types and progress state for local and SSH file drag-and-drop and transfer operations.
 
+pub mod crud;
+pub(crate) mod crud_ui;
 pub mod drawer;
 pub mod drawer_rows;
 pub(crate) mod drawer_transfer;
@@ -9,9 +11,11 @@ pub mod local_fs;
 pub mod manager;
 pub mod mime;
 pub mod resolve;
+pub mod rsync;
 pub mod ssh_ops;
 pub mod transfer_banner;
 #[cfg(test)]
+mod crud_tests;
 #[cfg(test)]
 mod drawer_tests;
 #[cfg(test)]

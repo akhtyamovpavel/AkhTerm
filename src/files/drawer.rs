@@ -24,7 +24,7 @@ static REQUEST_SEQ: AtomicU64 = AtomicU64::new(1);
 struct FilesDrawer {
     root: *mut GtkWidget,
     labels: [*mut GtkWidget; 3],
-    btns: [*mut GtkWidget; 4],
+    btns: [*mut GtkWidget; 5],
     search_entry: *mut GtkWidget,
     rows_box: *mut GtkWidget,
     endpoint: Option<FileEndpoint>,
@@ -129,8 +129,8 @@ impl FilesDrawer {
         set_label_text(self.labels[0], FILES_TITLE.as_str());
         set_label_text(self.labels[2], FILES_DROP_HINT.as_str());
         unsafe { gtk_entry_set_placeholder_text(self.search_entry, FILES_SEARCH_PLACEHOLDER.cstr().as_ptr()) };
-        unsafe { gtk_button_set_label(self.btns[3] as *mut GtkButton, FILES_UPLOAD_BTN.cstr().as_ptr()) };
-        let tips = [FILES_UP_TIP, FILES_REFRESH_TIP, FILES_HIDDEN_TIP, FILES_UPLOAD_TIP];
+        unsafe { gtk_button_set_label(self.btns[4] as *mut GtkButton, FILES_UPLOAD_BTN.cstr().as_ptr()) };
+        let tips = [FILES_UP_TIP, FILES_REFRESH_TIP, FILES_HIDDEN_TIP, FILES_NEW_FOLDER_TIP, FILES_UPLOAD_TIP];
         for (btn, tip) in self.btns.iter().zip(tips) {
             unsafe { gtk_widget_set_tooltip_text(*btn, tip.cstr().as_ptr()) };
         }
@@ -305,15 +305,16 @@ fn header_btn(label: &CStr, cb: extern "C" fn(*mut GtkWidget, *mut c_void)) -> *
     }
 }
 
-unsafe fn make_header_bar() -> (*mut GtkWidget, *mut GtkWidget, [*mut GtkWidget; 4]) {
+unsafe fn make_header_bar() -> (*mut GtkWidget, *mut GtkWidget, [*mut GtkWidget; 5]) {
     let bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     let title_lbl = gtk_label_new(FILES_TITLE.cstr().as_ptr());
     add_class(title_lbl, "files-header");
     gtk_label_set_xalign(title_lbl, 0.0);
     gtk_box_pack_start(bar as *mut GtkBox, title_lbl, 1, 1, 0);
     let btns = [
-        header_btn(c"↑", on_up), header_btn(c"↻", on_refresh),
-        header_btn(c".", on_toggle_hidden), header_btn(FILES_UPLOAD_BTN.cstr(), on_upload_clicked),
+        header_btn(c"↑", on_up), header_btn(c"↻", on_refresh), header_btn(c".", on_toggle_hidden),
+        header_btn(c"+", crate::files::crud_ui::new_folder_cb()),
+        header_btn(FILES_UPLOAD_BTN.cstr(), on_upload_clicked),
     ];
     for b in btns {
         gtk_box_pack_start(bar as *mut GtkBox, b, 0, 0, 0);
@@ -339,9 +340,14 @@ unsafe fn make_path_search_rows() -> (*mut GtkWidget, *mut GtkWidget, *mut GtkWi
 unsafe fn make_scroll_list() -> (*mut GtkWidget, *mut GtkWidget) {
     let scroll = gtk_scrolled_window_new(ptr::null_mut(), ptr::null_mut());
     gtk_scrolled_window_set_policy(scroll, 2, 1);
+    enable_overlay_scrolling(scroll);
     let rows_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_container_add(scroll as *mut GtkContainer, rows_box);
     (scroll, rows_box)
+}
+
+pub(crate) fn refresh_current() {
+    on_refresh(ptr::null_mut(), ptr::null_mut());
 }
 
 extern "C" fn on_root_destroy(w: *mut GtkWidget, _: *mut c_void) {

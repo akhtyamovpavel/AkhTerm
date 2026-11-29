@@ -12,11 +12,18 @@ use crate::files::transfer_banner::notify_transfer_started;
 use crate::files::{format_bytes, FileEndpoint, FileEntry, FileKind, RemoteFileItem};
 use crate::telemetry::ssh_connection::SshRoute;
 use crate::terminal::file_drop::insert_shell_paths;
-use crate::ui_text::i18n_text::{FILES_DOWNLOAD_TIP, FILES_INSERT_TIP, FILES_OPEN_TIP};
+use crate::ui_text::i18n_text::{
+    FILES_DELETE_TIP, FILES_DOWNLOAD_TIP, FILES_INSERT_TIP, FILES_OPEN_TIP, FILES_RENAME_TIP,
+};
 
 struct RowPayload {
     entry: FileEntry,
     endpoint: FileEndpoint,
+}
+
+pub(crate) fn clone_row_payload(raw: *mut c_void) -> Option<(FileEntry, FileEndpoint)> {
+    let row = unsafe { raw.cast::<RowPayload>().as_ref() }?;
+    Some((row.entry.clone(), row.endpoint.clone()))
 }
 
 /// Remove and destroy every child widget inside `container`.
@@ -217,8 +224,12 @@ unsafe fn pack_row_controls(row: *mut GtkWidget, is_remote: bool, raw: *mut c_vo
         let dl_b = row_action_btn(c"⬇", FILES_DOWNLOAD_TIP.cstr(), on_download_clicked, raw);
         gtk_box_pack_start(row as *mut GtkBox, dl_b, 0, 0, 0);
     }
+    let rename_b = row_action_btn(c"✎", FILES_RENAME_TIP.cstr(), crate::files::crud_ui::rename_cb(), raw);
+    let del_b = row_action_btn(c"✕", FILES_DELETE_TIP.cstr(), crate::files::crud_ui::delete_cb(), raw);
     let open_b = row_action_btn(c"↗", FILES_OPEN_TIP.cstr(), on_open_clicked, raw);
-    gtk_box_pack_start(row as *mut GtkBox, open_b, 0, 0, 0);
+    for btn in [rename_b, del_b, open_b] {
+        gtk_box_pack_start(row as *mut GtkBox, btn, 0, 0, 0);
+    }
 }
 
 /// Build a single interactive, draggable file row for the drawer list.

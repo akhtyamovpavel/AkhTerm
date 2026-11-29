@@ -205,7 +205,7 @@ pub fn build_paste_guard_dialog(
 
 fn make_preview_scroll(preview: *mut GtkWidget) -> *mut GtkWidget {
     unsafe {
-        let scroll = gtk_scrolled_window_new(ptr::null_mut(), ptr::null_mut());
+        let scroll = new_overlay_scroll();
         gtk_scrolled_window_set_policy(scroll, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
         gtk_scrolled_window_set_min_content_width(scroll, 460);
         gtk_scrolled_window_set_max_content_height(scroll, 180);

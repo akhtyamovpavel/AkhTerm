@@ -150,6 +150,7 @@ fn build_sidebar_scroll(panel: *mut GtkWidget) -> (*mut GtkWidget, *mut GtkAdjus
     unsafe {
         let scroll = gtk_scrolled_window_new(ptr::null_mut(), ptr::null_mut());
         gtk_scrolled_window_set_policy(scroll, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        enable_overlay_scrolling(scroll);
         gtk_scrolled_window_set_kinetic_scrolling(scroll, 0);
         let vadj = gtk_scrolled_window_get_vadjustment(scroll);
         let list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);

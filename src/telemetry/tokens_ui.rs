@@ -375,6 +375,7 @@ fn create_tokens_scroll(body_label: *mut GtkWidget) -> *mut GtkWidget {
     unsafe {
         let scroll = gtk_scrolled_window_new(ptr::null_mut(), ptr::null_mut());
         gtk_scrolled_window_set_policy(scroll, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        crate::ffi::enable_overlay_scrolling(scroll);
         gtk_scrolled_window_set_min_content_width(scroll, 450);
         gtk_scrolled_window_set_max_content_height(scroll, 380);
         gtk_scrolled_window_set_propagate_natural_height(scroll, 1);

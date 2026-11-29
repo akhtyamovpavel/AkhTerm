@@ -93,6 +93,7 @@ fn fit_pixbuf(src: *mut GdkPixbuf, max_w: i32) -> (*mut GdkPixbuf, i32, i32) {
 fn pack_image_widgets(root: *mut GtkWidget) -> (*mut GtkWidget, *mut GtkWidget, *mut GtkWidget) {
     unsafe {
         let (scroll, inner) = (gtk_scrolled_window_new(ptr::null_mut(), ptr::null_mut()), gtk_box_new(GTK_ORIENTATION_VERTICAL, 6));
+        crate::ffi::enable_overlay_scrolling(scroll);
         let (image, meta) = (gtk_image_new(), gtk_label_new(ptr::null()));
         gtk_scrolled_window_set_policy(scroll, GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
         gtk_box_pack_start(inner, image, 1, 1, 4);

@@ -4,10 +4,7 @@ use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use crate::i18n::UiLocale;
-use crate::paths::{config_path, expand_home, home_dir};
-use crate::tabs::{is_profile_key, is_ssh_host, Tab};
-use crate::theme_mode::ThemeMode;
+use crate::{custom_prefs::CustomPrefs, i18n::UiLocale, paths::{config_path, expand_home, home_dir}, tabs::{is_profile_key, is_ssh_host, Tab}, theme_mode::ThemeMode};
 
 pub const DEFAULT_FONT_DESC: &str = "DejaVu Sans Mono 10.5";
 pub const DEFAULT_SCROLLBACK_LINES: usize = 15_000;
@@ -107,6 +104,7 @@ pub struct WorkspaceConfig {
     pub pr_ci_enabled: bool,
     pub notify_secs: u64,
     pub guard: crate::budget_guard::GuardConfig,
+    pub custom: CustomPrefs,
     new_tab: String,
 }
 
@@ -129,6 +127,7 @@ impl Default for WorkspaceConfig {
             pr_ci_enabled: false,
             notify_secs: DEFAULT_NOTIFY_SECS,
             guard: crate::budget_guard::GuardConfig::default(),
+            custom: CustomPrefs::default(),
             new_tab: "shell".to_owned(),
         }
     }
@@ -216,8 +215,7 @@ impl WorkspaceConfig {
             ["ssh-mux", raw] => set_bool_pref(&mut self.ssh_mux_enabled, raw),
             ["gh-pr-poll", raw] => set_bool_pref(&mut self.pr_ci_enabled, raw),
             ["notify-secs", raw] => self.set_notify_secs(raw),
-            [key, raw] => crate::budget_guard::apply_guard_config_field(&mut self.guard, key, raw),
-            _ => false,
+            _ => self.custom.fallback(&mut self.guard, fields),
         }
     }
 

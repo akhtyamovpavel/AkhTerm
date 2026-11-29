@@ -113,7 +113,7 @@ pub struct GSList {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct GdkRGBA {
     pub red: f64,
     pub green: f64,
@@ -253,6 +253,9 @@ extern "C" {
 
     pub fn gtk_scrolled_window_new(hadj: *mut c_void, vadj: *mut c_void) -> *mut GtkWidget;
     pub fn gtk_scrolled_window_set_policy(sw: *mut GtkWidget, hpol: c_int, vpol: c_int);
+    pub fn gtk_scrolled_window_set_overlay_scrolling(sw: *mut GtkWidget, overlay_scrolling: c_int);
+    #[cfg(test)]
+    pub fn gtk_scrolled_window_get_overlay_scrolling(sw: *mut GtkWidget) -> c_int;
     pub fn gtk_scrolled_window_set_kinetic_scrolling(
         scrolled_window: *mut GtkWidget,
         kinetic_scrolling: c_int,
@@ -662,6 +665,18 @@ pub fn set_tooltip(widget: *mut GtkWidget, text: &str) {
             gtk_widget_set_tooltip_text(widget, text.as_ptr());
         }
     }
+}
+
+pub fn enable_overlay_scrolling(sw: *mut GtkWidget) {
+    if !sw.is_null() {
+        unsafe { gtk_scrolled_window_set_overlay_scrolling(sw, 1) };
+    }
+}
+
+pub unsafe fn new_overlay_scroll() -> *mut GtkWidget {
+    let sw = gtk_scrolled_window_new(std::ptr::null_mut(), std::ptr::null_mut());
+    enable_overlay_scrolling(sw);
+    sw
 }
 
 pub fn enable_uri_drag_dest(widget: *mut GtkWidget) {
