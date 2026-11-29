@@ -414,7 +414,7 @@ fn read_entry_text(entry: *mut GtkWidget) -> String {
 struct CreateDone {
     repo_root: String,
     agent_cmd: Option<&'static str>,
-    result: Result<WorktreeEntry, String>,
+    result: Result<(WorktreeEntry, Option<String>), String>,
 }
 
 extern "C" fn on_create_done(data: *mut c_void) -> c_int {
@@ -423,7 +423,7 @@ extern "C" fn on_create_done(data: *mut c_void) -> c_int {
     }
     let done = unsafe { *Box::from_raw(data as *mut CreateDone) };
     match done.result {
-        Ok(entry) => {
+        Ok((entry, setup_note)) => {
             close_wt_dialog();
             let wt_str = entry.path.to_string_lossy().into_owned();
             let sid = session_ops::open_local_tab_in_folder(&wt_str);
@@ -431,11 +431,9 @@ extern "C" fn on_create_done(data: *mut c_void) -> c_int {
                 schedule_agent_launch(sid, cmd);
             }
             app_state::with_app(|app| app.git_scheduler.request_refresh(&done.repo_root));
-            app_state::set_footer_message(&format!(
-                "{} {}",
-                text::WT_MSG_CREATED.as_str(),
-                entry.display_name()
-            ));
+            let base_msg = format!("{} {}", text::WT_MSG_CREATED.as_str(), entry.display_name());
+            let full_msg = setup_note.map_or(base_msg.clone(), |n| format!("{base_msg} · {n}"));
+            app_state::set_footer_message(&full_msg);
         }
         Err(err) => {
             set_dialog_error(&err);
@@ -443,6 +441,18 @@ extern "C" fn on_create_done(data: *mut c_void) -> c_int {
         }
     }
     0
+}
+
+fn spawn_worktree_create(repo_root: String, slug: String, base: String, agent_cmd: Option<&'static str>) {
+    let locale = crate::i18n::current_locale();
+    thread::spawn(move || {
+        let result = create_worktree(Path::new(&repo_root), &slug, &base).map(|entry| {
+            let setup = crate::worktree_setup::run_worktree_setup(Path::new(&repo_root), &entry.path, &slug);
+            (entry, crate::worktree_setup::format_setup_status(&setup, locale))
+        });
+        let payload = Box::new(CreateDone { repo_root, agent_cmd, result });
+        unsafe { g_idle_add(on_create_done, Box::into_raw(payload) as *mut c_void) };
+    });
 }
 
 extern "C" fn on_dialog_submit(_widget: *mut GtkWidget, _data: *mut c_void) {
@@ -467,11 +477,7 @@ extern "C" fn on_dialog_submit(_widget: *mut GtkWidget, _data: *mut c_void) {
     };
     set_dialog_error("");
     unsafe { gtk_widget_set_sensitive(create_btn, 0) };
-    thread::spawn(move || {
-        let result = create_worktree(Path::new(&repo_root), &slug, &base);
-        let payload = Box::new(CreateDone { repo_root, agent_cmd, result });
-        unsafe { g_idle_add(on_create_done, Box::into_raw(payload) as *mut c_void) };
-    });
+    spawn_worktree_create(repo_root, slug, base, agent_cmd);
 }
 
 const GDK_KEY_ESCAPE: c_uint = 0xff1b;

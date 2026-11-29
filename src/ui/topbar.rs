@@ -599,7 +599,7 @@ struct UiRefreshPlan {
     ports: (crate::ports_ui::PortsMenu, crate::ports_ui::PortsSnapshot, i18n::UiLocale),
     footer: Option<(*mut GtkWidget, String)>,
     pane_headers: Vec<(PaneHeader, PaneHeaderState, bool)>,
-    swarm: (*mut GtkWidget, swarm_view::SwarmView, bool, Vec<swarm_view::SwarmCardSpec>, i18n::UiLocale),
+    swarm: (*mut GtkWidget, swarm_view::SwarmView, bool, Vec<swarm_view::SwarmCardSpec>, crate::conflict_radar::ConflictReport, i18n::UiLocale),
 }
 
 impl UiRefreshPlan {
@@ -626,9 +626,10 @@ impl UiRefreshPlan {
     ) -> Self {
         let cwd = views.active_cwd.as_deref();
         let active_git = cwd.and_then(|d| git_status::lookup_git_status(git_map, d, home)).cloned();
-        let (cur_mi, self_mi) =
-            mi_watch::resolve_active_mi(mi_map, cwd, app.config.mi_root.as_deref(), home);
-        Self::assemble(app, views, active_git, cur_mi, self_mi)
+        let (cur_mi, self_mi) = mi_watch::resolve_active_mi(mi_map, cwd, app.config.mi_root.as_deref(), home);
+        let locale = i18n::current_locale();
+        let (cards, report) = crate::conflict_radar::collect_cards_with_conflicts(&app.sessions, git_map, home, Instant::now(), locale);
+        Self::assemble(app, views, active_git, cur_mi, self_mi, (cards, report, locale))
     }
 
     fn assemble(
@@ -637,10 +638,10 @@ impl UiRefreshPlan {
         active_git: Option<GitRepoStatus>,
         cur_mi: mi_watch::ActiveMi<'_>,
         self_mi: Option<&ProjectMiReport>,
+        swarm_data: (Vec<swarm_view::SwarmCardSpec>, crate::conflict_radar::ConflictReport, i18n::UiLocale),
     ) -> Self {
         let [working, ready, ssh_count] = views.counts;
-        let now = Instant::now();
-        let swarm_cards = swarm_view::collect_swarm_cards_from_sessions(&app.sessions, now);
+        let (swarm_cards, conflict_report, locale) = swarm_data;
         let swarm_active = swarm_view::is_swarm_active_in_stack(app.stack.cast());
         Self {
             rows: views.rows, tabs: views.tabs, sidebar: session_ops::prepare_sidebar_filter(app),
@@ -648,11 +649,11 @@ impl UiRefreshPlan {
             flags: (views.can_reconnect, !app.sessions.is_empty()),
             git: (app.git_menu.button(), views.active_cwd.is_some(), active_git),
             mi: MiUiPlan::from_state(app, cur_mi, self_mi),
-            tokens: collect_tokens_view(app, now),
-            ports: (app.ports_menu.clone(), crate::ports_ui::collect_active_snapshot(app), i18n::current_locale()),
+            tokens: collect_tokens_view(app, Instant::now()),
+            ports: (app.ports_menu.clone(), crate::ports_ui::collect_active_snapshot(app), locale),
             footer: prepare_footer_update(app, working, ready, ssh_count),
             pane_headers: pane_radar::collect_pane_header_updates(&app.sessions, app.active_id),
-            swarm: (app.swarm_btn, app.swarm_view.clone(), swarm_active, swarm_cards, i18n::current_locale()),
+            swarm: (app.swarm_btn, app.swarm_view.clone(), swarm_active, swarm_cards, conflict_report, locale),
         }
     }
 
@@ -666,9 +667,11 @@ impl UiRefreshPlan {
         self.tokens.0.apply(&self.tokens.1);
         self.ports.0.sync_button(&self.ports.1, self.ports.2);
         self.pane_headers.into_iter().for_each(|(h, s, v)| h.update(&s, v));
-        swarm_view::SwarmPopover::sync_topbar_button(self.swarm.0, &self.swarm.3, self.swarm.4);
+        swarm_view::SwarmPopover::sync_topbar_button_with_conflicts(
+            self.swarm.0, &self.swarm.3, self.swarm.4.total_count(), self.swarm.5,
+        );
         if self.swarm.2 {
-            self.swarm.1.update_cards(&self.swarm.3, self.swarm.4);
+            self.swarm.1.update_cards_with_conflicts(&self.swarm.3, &self.swarm.4, self.swarm.5);
         }
         if let Some((lbl, text)) = self.footer {
             set_label_text(lbl, &text);
@@ -781,25 +784,27 @@ pub(crate) fn toggle_locale_for_app() {
     app_state::set_footer_message(if text::locale_is_ru() { "Язык: Русский" } else { "Language: English" });
 }
 
+fn collect_app_swarm_snapshot() -> Option<(swarm_view::SwarmPopover, swarm_view::SwarmView, *mut GtkWidget, usize, Vec<swarm_view::SwarmCardSpec>, crate::conflict_radar::ConflictReport, i18n::UiLocale)> {
+    let (locale, home) = (i18n::current_locale(), paths::home_dir());
+    app_state::with_app(|app| {
+        let git_map = app.git_scheduler.snapshot();
+        let (cards, report) = crate::conflict_radar::collect_cards_with_conflicts(&app.sessions, &git_map, &home, Instant::now(), locale);
+        (app.swarm_pop.clone(), app.swarm_view.clone(), app.stack, app.active_id, cards, report, locale)
+    })
+}
+
 extern "C" fn on_swarm_open(_btn: *mut GtkWidget, _data: *mut c_void) {
-    let snap = app_state::with_app(|app| {
-        (app.swarm_pop.clone(), swarm_view::collect_swarm_cards_from_sessions(&app.sessions, Instant::now()))
-    });
-    if let Some((pop, cards)) = snap {
-        pop.update_cards(&cards, i18n::current_locale());
+    if let Some((pop, _, _, _, cards, report, locale)) = collect_app_swarm_snapshot() {
+        pop.update_cards_with_conflicts(&cards, &report, locale);
         pop.popup();
     }
 }
 
 pub(crate) fn toggle_swarm_view() {
-    let snap = app_state::with_app(|app| {
-        let cards = swarm_view::collect_swarm_cards_from_sessions(&app.sessions, Instant::now());
-        (app.swarm_view.clone(), app.stack, app.active_id, cards)
-    });
-    let Some((view, stack, active_id, cards)) = snap else {
+    let Some((_, view, stack, active_id, cards, report, locale)) = collect_app_swarm_snapshot() else {
         return;
     };
-    view.update_cards(&cards, i18n::current_locale());
+    view.update_cards_with_conflicts(&cards, &report, locale);
     if !view.toggle_in_stack(stack.cast(), Some(active_id)) {
         app_state::focus_active_vte();
     }
