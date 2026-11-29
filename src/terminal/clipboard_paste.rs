@@ -20,12 +20,9 @@ struct ClipboardTargets {
 fn spawn_ssh_upload(ssh_host: &str, remote_path: &str) -> Option<Child> {
     let remote_cmd = format!("cat > {}", shell_quote(remote_path));
     Command::new("ssh")
-        .args([
-            "-o", "BatchMode=yes",
-            "-o", "ConnectTimeout=4",
-            "-o", "ClearAllForwardings=yes",
-            "--", ssh_host, &remote_cmd,
-        ])
+        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=4", "-o", "ClearAllForwardings=yes"])
+        .args(crate::ssh_mux::host_probe_mux_args(ssh_host))
+        .args(["--", ssh_host, &remote_cmd])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

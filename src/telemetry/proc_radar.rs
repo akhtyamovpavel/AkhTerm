@@ -267,10 +267,9 @@ pub fn switch_remote_tmux_session(host: &str, session_name: &str) {
     let command = format!("tmux switch-client -t {} 2>/dev/null", shell_quote(session_name));
     thread::spawn(move || {
         let _ = Command::new("ssh")
-            .args([
-                "-o", "BatchMode=yes", "-o", "ConnectTimeout=2",
-                "-o", "ClearAllForwardings=yes", "--", &h, &command,
-            ])
+            .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=2", "-o", "ClearAllForwardings=yes"])
+            .args(crate::ssh_mux::host_probe_mux_args(&h))
+            .args(["--", &h, &command])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
@@ -292,12 +291,9 @@ fn remote_tmux_gpu_cmd() -> &'static str {
 
 fn run_ssh_server_query(host: &str) -> Option<String> {
     let output = Command::new("ssh")
-        .args([
-            "-o", "BatchMode=yes",
-            "-o", "ConnectTimeout=2",
-            "-o", "ClearAllForwardings=yes",
-            "--", host, remote_tmux_gpu_cmd(),
-        ])
+        .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=2", "-o", "ClearAllForwardings=yes"])
+        .args(crate::ssh_mux::host_probe_mux_args(host))
+        .args(["--", host, remote_tmux_gpu_cmd()])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .output()

@@ -26,8 +26,8 @@ pub(crate) use swarm::{
     task_dispatch, worktree_mgr, worktree_ui,
 };
 pub(crate) use sys::{
-    config, ctl_cli, ctl_protocol, ctl_socket, ffi, paths, platform, ssh_config, ssh_tunnel,
-    updater,
+    config, ctl_cli, ctl_protocol, ctl_socket, ffi, paths, platform, ssh_config, ssh_mux,
+    ssh_tunnel, updater,
 };
 pub(crate) use telemetry::{
     agent_detect, approval, mi, mi_watch, pane_radar, proc_radar, remote_telemetry, ssh_detect,
@@ -381,6 +381,7 @@ fn finish_startup(win: *mut GtkWidget) {
     }
     remote::wire::stop_server();
     ctl_wire::shutdown_server();
+    ssh_mux::cleanup_all_masters_sync();
 }
 
 fn run_app() {
@@ -389,6 +390,8 @@ fn run_app() {
     i18n::set_locale(config.locale);
     pty_tap::set_osc52_enabled(config.osc52_enabled);
     pty_tap::set_notify_threshold_secs(config.notify_secs);
+    ssh_mux::set_enabled(config.ssh_mux_enabled);
+    ssh_mux::set_hosts(&config.ssh_mux_hosts);
     let initial_theme = theme_mode::load_initial_theme(config.theme);
     init_gtk_theme(initial_theme);
     assemble_and_install(config, initial_theme);

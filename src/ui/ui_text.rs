@@ -584,6 +584,16 @@ pub mod i18n_text {
     pub fn settings_osc52() -> &'static CStr { SETTINGS_OSC52.cstr() }
     pub const SETTINGS_OSC52_HINT: UiText = UiText::new(c"Разрешить запись из терминала (чтение заблокировано)", c"Allow write-only terminal clipboard copy (reads blocked)");
     pub fn settings_osc52_hint() -> &'static CStr { SETTINGS_OSC52_HINT.cstr() }
+    pub const SETTINGS_SSH_MUX: UiText = UiText::new(
+        c"Мультиплексирование SSH",
+        c"SSH Multiplexing (ControlMaster)",
+    );
+    pub fn settings_ssh_mux() -> &'static CStr { SETTINGS_SSH_MUX.cstr() }
+    pub const SETTINGS_SSH_MUX_HINT: UiText = UiText::new(
+        c"Общий сокет ControlMaster для вкладок, Files, Diff, Markdown и 2FA-хостов",
+        c"Share ControlMaster socket across tabs, Files, Diff, Markdown, and 2FA hosts",
+    );
+    pub fn settings_ssh_mux_hint() -> &'static CStr { SETTINGS_SSH_MUX_HINT.cstr() }
     pub const SETTINGS_NOTIFY_SECS: UiText = UiText::new(c"Порог уведомлений (сек)", c"Long Command Notify (sec)");
     pub fn settings_notify_secs() -> &'static CStr { SETTINGS_NOTIFY_SECS.cstr() }
     pub const SETTINGS_NOTIFY_HINT: UiText = UiText::new(c"Для команд дольше N сек (0 — выключено)", c"Notify after N sec (0 — disabled)");

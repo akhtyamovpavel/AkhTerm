@@ -52,7 +52,7 @@ fn port(endpoint: &str) -> Option<u16> {
     u16::from_str_radix(endpoint.rsplit_once(':')?.1, 16).ok()
 }
 
-const SSH_OPTIONS: &[&str] = &[
+const SSH_BASE_OPTIONS: &[&str] = &[
     "-T",
     "-oBatchMode=yes",
     "-oConnectTimeout=6",
@@ -61,7 +61,6 @@ const SSH_OPTIONS: &[&str] = &[
     "-oRemoteCommand=none",
     "-oForwardAgent=no",
     "-oForwardX11=no",
-    "-oControlMaster=no",
     "-oStrictHostKeyChecking=yes",
 ];
 
@@ -107,6 +106,10 @@ impl SshRoute {
         &self.cwd
     }
 
+    pub(crate) fn mux_args(&self) -> Vec<String> {
+        crate::ssh_mux::route_mux_args(&self.args, &self.cwd)
+    }
+
     pub(crate) fn spawn(
         &self,
         script: &str,
@@ -115,7 +118,8 @@ impl SshRoute {
     ) -> io::Result<std::process::Child> {
         Command::new("timeout")
             .args(["-k", "1", timeout, "ssh"])
-            .args(SSH_OPTIONS)
+            .args(SSH_BASE_OPTIONS)
+            .args(self.mux_args())
             .args(&self.args)
             .arg(script)
             .current_dir(&self.cwd)
@@ -133,8 +137,9 @@ impl SshRoute {
         stderr: Stdio,
     ) -> io::Result<std::process::Child> {
         Command::new("ssh")
-            .args(SSH_OPTIONS)
+            .args(SSH_BASE_OPTIONS)
             .args(["-oServerAliveInterval=15", "-oServerAliveCountMax=3"])
+            .args(self.mux_args())
             .args(&self.args)
             .arg(script)
             .current_dir(&self.cwd)

@@ -760,6 +760,7 @@ pub(crate) fn apply_live_preferences(prefs: &config::UserPrefs) {
     i18n::set_locale(prefs.locale);
     pty_tap::set_osc52_enabled(prefs.osc52_enabled);
     pty_tap::set_notify_threshold_secs(prefs.notify_secs);
+    crate::ssh_mux::apply_global_mux_pref(prefs.ssh_mux_enabled);
     let vtes = app_state::with_app_mut(|app| {
         app.config.apply_user_prefs(prefs);
         collect_app_vtes(app)
