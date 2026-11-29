@@ -365,12 +365,23 @@ fn effective_pane_agent(p: &PaneRecord) -> String {
     if a.is_empty() { "shell".to_owned() } else { a }
 }
 
+fn pane_remote_steps(p: &PaneRecord) -> (Vec<crate::remote::protocol::RemoteStep>, Option<String>, usize) {
+    let act = &p.telemetry.snapshot().activity;
+    let steps = act
+        .steps
+        .iter()
+        .map(|s| crate::remote::protocol::RemoteStep { title: s.title.clone(), status: s.status.as_str().to_owned() })
+        .collect();
+    (steps, act.active_tool.clone(), act.active_subagents)
+}
+
 fn build_pane_summary(s: &TermSession, p: &PaneRecord, active_tab: bool, now: Instant) -> RemotePaneSummary {
     let cwd = if p.cwd.is_empty() { s.cwd.as_str() } else { p.cwd.as_str() };
     let (repo_name, branch_badge, is_worktree) = resolve_repo(cwd, &s.title);
     let visible = read_vte_visible_text(p.vte);
     let state = state_label(s, p, now);
     let (approval_snippet, approval_kind) = resolve_pane_approval(p, &state, &visible);
+    let (steps, active_tool, active_subagents) = pane_remote_steps(p);
     RemotePaneSummary {
         pane_id: p.id.raw().to_string(), tab_id: s.id, tab_title: s.title.clone(), active_tab,
         focused_pane: active_tab && s.active_vte() == p.vte, agent: effective_pane_agent(p),
@@ -379,6 +390,7 @@ fn build_pane_summary(s: &TermSession, p: &PaneRecord, active_tab: bool, now: In
         state, elapsed_secs: p.live_turn_secs(now).or(p.last_turn_secs),
         context_badge: p.telemetry.snapshot().compact_context_badge(), unread: p.unread,
         preview_lines: extract_preview_lines(&visible, 3), approval_snippet, approval_kind,
+        steps, active_tool, active_subagents,
     }
 }
 

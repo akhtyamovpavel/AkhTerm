@@ -5,6 +5,8 @@ mod jsonl_parse;
 mod tokens_ui;
 #[path = "transcript_owner.rs"]
 mod transcript_owner;
+#[path = "agent_activity.rs"]
+pub mod agent_activity;
 
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
@@ -80,12 +82,13 @@ pub struct TokenSnapshot {
     pub context_pct: Option<u8>,
     pub requests: crate::telemetry::usage::RequestHistory,
     pub cost_usd: Option<f64>,
+    pub activity: agent_activity::AgentActivity,
 }
 
 impl TokenSnapshot {
     pub fn has_data(&self) -> bool {
         let non_zero = self.context_tokens.saturating_add(self.total_tokens()) > 0;
-        non_zero || self.context_pct.is_some() || self.cost_usd.is_some()
+        non_zero || self.context_pct.is_some() || self.cost_usd.is_some() || self.activity.has_data()
     }
 
     pub fn effective_input(&self) -> u64 {
@@ -148,6 +151,18 @@ impl TranscriptTailer {
         self.last_msg_usage = (0, 0, 0, 0);
     }
 
+    fn refresh_agy_subagents(&mut self, path: &Path) -> bool {
+        if self.kind != TelemetrySource::Agy {
+            return false;
+        }
+        let next = agent_activity::count_agy_live_subagents(path);
+        if self.snapshot.activity.active_subagents == next {
+            return false;
+        }
+        self.snapshot.activity.active_subagents = next;
+        true
+    }
+
     pub fn poll_file(&mut self, path: &Path, kind: TelemetrySource) -> io::Result<bool> {
         if self.path.as_deref() != Some(path) || self.kind != kind {
             self.reset_for(path.to_path_buf(), kind);
@@ -158,13 +173,14 @@ impl TranscriptTailer {
         if len < self.offset {
             self.reset_after_truncate();
         }
+        let sub_changed = self.refresh_agy_subagents(path);
         if len == self.offset {
             self.mtime_len = (mtime, len);
-            return Ok(false);
+            return Ok(sub_changed);
         }
         let changed = self.read_appended_lines(path)?;
         self.mtime_len = (mtime, self.offset);
-        Ok(changed)
+        Ok(changed || sub_changed)
     }
 
     fn read_appended_lines(&mut self, path: &Path) -> io::Result<bool> {

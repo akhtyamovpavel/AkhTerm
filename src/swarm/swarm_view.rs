@@ -69,6 +69,7 @@ pub struct SwarmCardSpec {
     pub elapsed_secs: Option<u64>,
     pub context_badge: Option<String>,
     pub cost_usd: Option<f64>,
+    pub activity_line: Option<String>,
     pub preview_lines: Vec<String>,
     pub approval_line: Option<String>,
 }
@@ -214,6 +215,7 @@ fn build_card_spec(session: &TermSession, vte: *mut GtkWidget, now: Instant) -> 
     SwarmCardSpec {
         sid: session.id, vte, agent, repo_name, branch_badge, is_worktree, state, elapsed_secs,
         context_badge: snap.compact_context_badge(), cost_usd: snap.has_data().then_some(snap.cost_usd).flatten(),
+        activity_line: snap.activity.card_summary_line(crate::i18n::current_locale()),
         preview_lines: extract_preview_lines(&visible, 3),
         approval_line,
     }
@@ -719,6 +721,7 @@ fn build_card_row(spec: &SwarmCardSpec, cb: &SwarmCallbacks, locale: UiLocale) -
     set_widget_margins(card, 10);
     let (check, focus_btn) = build_card_top_bar(card, spec, cb, locale);
     append_card_meta_line(card, spec, locale);
+    append_card_activity(card, spec);
     append_card_preview(card, spec);
     let approve_btn = maybe_append_approval_bar(card, spec, cb, locale);
     #[cfg(test)]
@@ -788,6 +791,15 @@ fn format_card_metrics(spec: &SwarmCardSpec) -> String {
         parts.push(format!("${cost:.2}"));
     }
     parts.join(" · ")
+}
+
+fn append_card_activity(card: *mut GtkWidget, spec: &SwarmCardSpec) {
+    let Some(ref summary) = spec.activity_line else {
+        return;
+    };
+    let lbl = make_text_label(summary, 0.0);
+    add_class(lbl, "palette-subtitle");
+    unsafe { gtk_box_pack_start(card.cast(), lbl, 0, 0, 0) };
 }
 
 fn append_card_preview(card: *mut GtkWidget, spec: &SwarmCardSpec) {
@@ -938,6 +950,7 @@ fn card_stub_for_filter(card: &SwarmCardWidgets) -> SwarmCardSpec {
         sid: card.sid, vte: card.vte, agent: String::new(), repo_name: String::new(),
         branch_badge: String::new(), is_worktree: false, state: card.state,
         elapsed_secs: None, context_badge: None, cost_usd: None,
+        activity_line: None,
         preview_lines: Vec::new(), approval_line: None,
     }
 }
@@ -1050,6 +1063,7 @@ mod tests {
             elapsed_secs: Some(42),
             context_badge: Some("38% (12k)".to_owned()),
             cost_usd: Some(0.14),
+            activity_line: None,
             preview_lines: vec!["Running tests".to_owned(), "All green".to_owned()],
             approval_line: approval.map(str::to_owned),
         }

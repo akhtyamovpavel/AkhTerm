@@ -120,6 +120,12 @@ impl RemoteKey {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteStep {
+    pub title: String,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemotePaneSummary {
     pub pane_id: String,
     pub tab_id: usize,
@@ -138,6 +144,9 @@ pub struct RemotePaneSummary {
     pub preview_lines: Vec<String>,
     pub approval_snippet: Option<String>,
     pub approval_kind: Option<ApprovalKind>,
+    pub steps: Vec<RemoteStep>,
+    pub active_tool: Option<String>,
+    pub active_subagents: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -207,6 +216,14 @@ fn push_pane_identity(out: &mut Vec<(String, JsonVal)>, p: &RemotePaneSummary) {
     out.push(("is_worktree".into(), JsonVal::Bool(p.is_worktree)));
 }
 
+fn steps_json(steps: &[RemoteStep]) -> JsonVal {
+    let items = steps
+        .iter()
+        .map(|s| JsonVal::Object(vec![("title".into(), j_str(&s.title)), ("status".into(), j_str(&s.status))]))
+        .collect();
+    JsonVal::Array(items)
+}
+
 fn push_pane_runtime(out: &mut Vec<(String, JsonVal)>, p: &RemotePaneSummary) {
     out.push(("ssh_host".into(), j_opt_str(&p.ssh_host)));
     out.push(("state".into(), j_str(&p.state)));
@@ -216,6 +233,9 @@ fn push_pane_runtime(out: &mut Vec<(String, JsonVal)>, p: &RemotePaneSummary) {
     out.push(("preview_lines".into(), j_str_array(&p.preview_lines)));
     out.push(("approval_snippet".into(), j_opt_str(&p.approval_snippet)));
     out.push(("approval_kind".into(), j_opt_kind(p.approval_kind)));
+    out.push(("steps".into(), steps_json(&p.steps)));
+    out.push(("active_tool".into(), j_opt_str(&p.active_tool)));
+    out.push(("active_subagents".into(), JsonVal::Number(p.active_subagents.to_string())));
 }
 
 pub fn pane_summary_to_json(p: &RemotePaneSummary) -> JsonVal {
@@ -304,6 +324,7 @@ mod tests {
             elapsed_secs: Some(42), context_badge: Some("ctx 40k · cache 80%".into()),
             unread: true, preview_lines: vec!["Run test?".into()],
             approval_snippet: Some("Run test?".into()), approval_kind: Some(ApprovalKind::TuiMenu),
+            steps: Vec::new(), active_tool: None, active_subagents: 0,
         }
     }
 
