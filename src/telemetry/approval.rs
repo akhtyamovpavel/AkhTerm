@@ -109,8 +109,30 @@ fn has_approve_word(line: &str) -> bool {
     })
 }
 
+fn is_allow_prompt(line: &str) -> bool {
+    if line.contains("[Allow") {
+        return true;
+    }
+    let core = strip_choice_markers(line.trim());
+    if !core.starts_with("Allow ") {
+        return false;
+    }
+    core.ends_with('?') || has_choice_marker(line) || (core.chars().count() <= 48 && !core.ends_with('.'))
+}
+
+fn is_approve_prompt(line: &str) -> bool {
+    if !has_approve_word(line) {
+        return false;
+    }
+    let trimmed = line.trim();
+    has_choice_marker(trimmed)
+        || trimmed.contains("[Approve]")
+        || trimmed.starts_with("Approve")
+        || trimmed.ends_with('?')
+}
+
 fn line_needs_approval(line: &str) -> bool {
-    if line.contains("Allow ") || has_approve_word(line) {
+    if is_allow_prompt(line) || is_approve_prompt(line) {
         return true;
     }
     let lower = line.to_lowercase();
@@ -552,6 +574,8 @@ mod tests {
             "Delete temporary branch? (y/n)",
             "╭────────────────────────────╮\n│ Do you want to proceed?    │\n│ ❯ 1. Yes                   │\n│   2. Yes, allow all edits  │\n╰────────────────────────────╯",
             "Allow Bash(cargo test --offline)?",
+            "[Allow]  [Deny]",
+            "❯ Allow once",
             "Tool call requires review\n[1] Approve  [2] Reject",
             "Agent wants to edit src/main.rs\nRun command?",
         ];
@@ -606,6 +630,10 @@ mod tests {
             "test result: ok. 12 passed; 0 failed; finished in 1.10s\nuser@host:~/proj$",
             "On branch feat/issue-1-approvals\nnothing to commit, working tree clean",
             "warning: #[allow(dead_code)] on module\nPR Approved by reviewer",
+            "(Когда отправишь Свете и нажмёшь Allow в Chrome — пиши «поехали», сразу добьём оставшиеся 183 номера в реестре Пуска.)",
+            "Click Allow in Chrome to finish signing in.",
+            "Нажми Approve в браузере и возвращайся к задаче.",
+            "Allow Chrome notifications.",
             "Continue? [y/n]\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\ndone$",
         ];
         for sample in ready_samples {
