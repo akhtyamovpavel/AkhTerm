@@ -873,24 +873,28 @@ pub struct SidebarRow {
     icon: *mut GtkWidget,
     title: *mut GtkWidget,
     detail: *mut GtkWidget,
+    pr_pill: *mut GtkWidget,
     status: *mut GtkWidget,
     metric: *mut GtkWidget,
     group: Cell<usize>,
     icon_cat: Cell<SessionCategory>,
 }
 
-fn build_row_labels(content: *mut GtkWidget) -> (*mut GtkWidget, *mut GtkWidget, *mut GtkWidget, *mut GtkWidget) {
+fn build_row_labels(content: *mut GtkWidget) -> (*mut GtkWidget, *mut GtkWidget, *mut GtkWidget, *mut GtkWidget, *mut GtkWidget) {
     unsafe {
         let title = label(c"", "sidebar-row-title");
         let detail = label(c"", "sidebar-detail");
         gtk_label_set_ellipsize(detail, PANGO_ELLIPSIZE_MIDDLE);
+        let pr_pill = label(c"", "sidebar-pr-pill");
+        gtk_widget_set_no_show_all(pr_pill, 1);
+        gtk_widget_set_visible(pr_pill, 0);
         let status = label(c"", "sidebar-status");
         let metric = label(c"", "sidebar-metric");
         let lines = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-        pack_line(lines, title, status);
+        pack_top_line(lines, title, pr_pill, status);
         pack_line(lines, detail, metric);
         gtk_box_pack_start(content, lines, 1, 1, 0);
-        (title, detail, status, metric)
+        (title, detail, pr_pill, status, metric)
     }
 }
 
@@ -911,9 +915,9 @@ impl SidebarRow {
         let content = unsafe { gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 9) };
         unsafe { gtk_container_add(widget, content) };
         let icon = build_row_icon(category, content);
-        let (title, detail, status, metric) = build_row_labels(content);
+        let (title, detail, pr_pill, status, metric) = build_row_labels(content);
         Self {
-            widget, icon, title, detail, status, metric,
+            widget, icon, title, detail, pr_pill, status, metric,
             group: Cell::new(group_index(category)),
             icon_cat: Cell::new(category),
         }
@@ -941,10 +945,11 @@ impl SidebarRow {
         let tip = format_row_tooltip(&session.title, &tip_status, &detail, &metric_tip, index);
         RowUpdate {
             widget: self.widget, icon: self.icon, title_lbl: self.title,
-            detail_lbl: self.detail, status_lbl: self.status, metric_lbl: self.metric,
-            new_icon: self.take_icon_change(eff_cat), agent: session.effective_agent(),
-            active, status, live_status, style, title: session.title.clone(),
-            detail, metric, alert, health, tip,
+            detail_lbl: self.detail, pr_pill_lbl: self.pr_pill, status_lbl: self.status,
+            metric_lbl: self.metric, new_icon: self.take_icon_change(eff_cat),
+            agent: session.effective_agent(), active, status, live_status, style,
+            title: session.title.clone(), detail, metric, alert, health, tip,
+            pr_pill: None,
         }
     }
 
@@ -979,6 +984,11 @@ impl SidebarRow {
         tests::widget_label_str(self.detail)
     }
 
+    #[cfg(test)]
+    pub fn pr_pill_widget(&self) -> *mut GtkWidget {
+        self.pr_pill
+    }
+
     pub fn destroy(self) {
         if !self.widget.is_null() {
             unsafe { gtk_widget_destroy(self.widget) };
@@ -992,6 +1002,7 @@ impl SidebarRow {
             icon: ptr::null_mut(),
             title: ptr::null_mut(),
             detail: ptr::null_mut(),
+            pr_pill: ptr::null_mut(),
             status: ptr::null_mut(),
             metric: ptr::null_mut(),
             group: Cell::new(group_index(category)),
@@ -1079,6 +1090,7 @@ pub struct RowUpdate {
     icon: *mut GtkWidget,
     title_lbl: *mut GtkWidget,
     detail_lbl: *mut GtkWidget,
+    pr_pill_lbl: *mut GtkWidget,
     status_lbl: *mut GtkWidget,
     metric_lbl: *mut GtkWidget,
     new_icon: Option<SessionCategory>,
@@ -1093,9 +1105,19 @@ pub struct RowUpdate {
     alert: ContextAlert,
     health: crate::agent_handoff::ContextHealth,
     tip: String,
+    pr_pill: Option<crate::pr_ci::PrPillState>,
 }
 
 impl RowUpdate {
+    pub fn with_pr_pill(mut self, pill: Option<crate::pr_ci::PrPillState>) -> Self {
+        if let Some(ref p) = pill {
+            self.tip.push('\n');
+            self.tip.push_str(&p.tooltip);
+        }
+        self.pr_pill = pill;
+        self
+    }
+
     fn apply_header(&self) {
         if let Some(cat) = self.new_icon.filter(|_| !self.icon.is_null()) {
             set_image_icon(self.icon, resolve_category_icon(cat));
@@ -1113,6 +1135,7 @@ impl RowUpdate {
 
     pub fn apply(self) {
         self.apply_header();
+        crate::pr_ci_ui::apply_sidebar_pr_pill(self.pr_pill_lbl, self.pr_pill.as_ref());
         apply_row_status(self.status_lbl, self.status, self.live_status.as_deref(), self.style);
         set_label_text(self.title_lbl, &self.title);
         set_label_text(self.detail_lbl, &self.detail);
@@ -1257,6 +1280,21 @@ fn label(title: &CStr, class: &str) -> *mut GtkWidget {
         gtk_label_set_ellipsize(widget, PANGO_ELLIPSIZE_END);
         add_class(widget, class);
         widget
+    }
+}
+
+fn pack_top_line(
+    parent: *mut GtkWidget,
+    leading: *mut GtkWidget,
+    pill: *mut GtkWidget,
+    trailing: *mut GtkWidget,
+) {
+    unsafe {
+        let line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        gtk_box_pack_start(line, leading, 1, 1, 0);
+        gtk_box_pack_end(line, trailing, 0, 0, 0);
+        gtk_box_pack_end(line, pill, 0, 0, 0);
+        gtk_box_pack_start(parent, line, 0, 1, 0);
     }
 }
 

@@ -1690,3 +1690,17 @@ button.btn-conflict {
     border-color: @danger_border;
     color: @danger;
 }
+
+.pr-ci-card {
+    background-color: @surface;
+    border: 1px solid @border;
+    border-radius: 6px;
+    padding: 8px 10px;
+}
+
+button.btn-pr-ci-fix {
+    background-color: @danger_bg;
+    border-color: @danger_border;
+    color: @danger;
+    font-weight: 600;
+}

@@ -749,6 +749,7 @@ fn pack_repo_sections(
     crate::git_review::reset_review_ui_state(popover, root, &review);
     pack_repo_header(vbox, root, head, status, &review);
     crate::conflict_radar::pack_git_popover_banner(vbox, root);
+    crate::pr_ci_ui::pack_git_popover_section(vbox, popover, root, &head.head);
     crate::diff_review::pack_git_popover_button(vbox, popover);
     let entries = pack_repo_files(vbox, root, status, on_file);
     crate::git_checkpoints::pack_popover_section(vbox, popover, root);

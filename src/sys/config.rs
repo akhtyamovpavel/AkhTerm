@@ -16,13 +16,14 @@ pub const MAX_SCROLLBACK_LINES: usize = 500_000;
 pub const DEFAULT_NOTIFY_SECS: u64 = 15;
 pub const MAX_NOTIFY_SECS: u64 = 3_600;
 
-const MANAGED_PREF_KEYS: [&str; 7] = [
+const MANAGED_PREF_KEYS: [&str; 8] = [
     "theme",
     "locale",
     "font",
     "scrollback",
     "osc52",
     "ssh-mux",
+    "gh-pr-poll",
     "notify-secs",
 ];
 
@@ -34,6 +35,7 @@ pub struct UserPrefs {
     pub scrollback_lines: usize,
     pub osc52_enabled: bool,
     pub ssh_mux_enabled: bool,
+    pub pr_ci_enabled: bool,
     pub notify_secs: u64,
 }
 
@@ -46,6 +48,7 @@ impl Default for UserPrefs {
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             osc52_enabled: true,
             ssh_mux_enabled: false,
+            pr_ci_enabled: false,
             notify_secs: DEFAULT_NOTIFY_SECS,
         }
     }
@@ -101,6 +104,7 @@ pub struct WorkspaceConfig {
     pub locale: UiLocale,
     pub osc52_enabled: bool,
     pub ssh_mux_enabled: bool,
+    pub pr_ci_enabled: bool,
     pub notify_secs: u64,
     new_tab: String,
 }
@@ -121,6 +125,7 @@ impl Default for WorkspaceConfig {
             locale: UiLocale::Auto,
             osc52_enabled: true,
             ssh_mux_enabled: false,
+            pr_ci_enabled: false,
             notify_secs: DEFAULT_NOTIFY_SECS,
             new_tab: "shell".to_owned(),
         }
@@ -207,6 +212,7 @@ impl WorkspaceConfig {
             ["locale", raw] => self.set_locale_pref(raw),
             ["osc52", raw] => set_bool_pref(&mut self.osc52_enabled, raw),
             ["ssh-mux", raw] => set_bool_pref(&mut self.ssh_mux_enabled, raw),
+            ["gh-pr-poll", raw] => set_bool_pref(&mut self.pr_ci_enabled, raw),
             ["notify-secs", raw] => self.set_notify_secs(raw),
             _ => false,
         }
@@ -301,6 +307,7 @@ impl WorkspaceConfig {
             scrollback_lines: self.scrollback_lines,
             osc52_enabled: self.osc52_enabled,
             ssh_mux_enabled: self.ssh_mux_enabled,
+            pr_ci_enabled: self.pr_ci_enabled,
             notify_secs: self.notify_secs,
         }
     }
@@ -313,36 +320,32 @@ impl WorkspaceConfig {
         self.scrollback_lines = norm.scrollback_lines;
         self.osc52_enabled = norm.osc52_enabled;
         self.ssh_mux_enabled = norm.ssh_mux_enabled;
+        self.pr_ci_enabled = norm.pr_ci_enabled;
         self.notify_secs = norm.notify_secs;
     }
 }
 
 pub fn normalize_prefs(prefs: &UserPrefs) -> UserPrefs {
-    let trimmed_font = prefs.font_desc.trim();
-    let font_desc = if trimmed_font.is_empty() {
-        DEFAULT_FONT_DESC.to_owned()
-    } else {
-        trimmed_font.to_owned()
-    };
+    let trimmed = prefs.font_desc.trim();
+    let font_desc = if trimmed.is_empty() { DEFAULT_FONT_DESC } else { trimmed }.to_owned();
     UserPrefs {
-        theme: prefs.theme,
-        locale: prefs.locale,
-        font_desc,
+        theme: prefs.theme, locale: prefs.locale, font_desc,
         scrollback_lines: prefs.scrollback_lines.clamp(MIN_SCROLLBACK_LINES, MAX_SCROLLBACK_LINES),
-        osc52_enabled: prefs.osc52_enabled,
-        ssh_mux_enabled: prefs.ssh_mux_enabled,
-        notify_secs: prefs.notify_secs.min(MAX_NOTIFY_SECS),
+        osc52_enabled: prefs.osc52_enabled, ssh_mux_enabled: prefs.ssh_mux_enabled,
+        pr_ci_enabled: prefs.pr_ci_enabled, notify_secs: prefs.notify_secs.min(MAX_NOTIFY_SECS),
     }
 }
 
 fn format_pref_line(key: &str, prefs: &UserPrefs) -> String {
+    let flag = |b| if b { "on" } else { "off" };
     match key {
         "theme" => format!("theme | {}", prefs.theme.as_str()),
         "locale" => format!("locale | {}", prefs.locale.as_config_str()),
         "font" => format!("font | {}", prefs.font_desc),
         "scrollback" => format!("scrollback | {}", prefs.scrollback_lines),
-        "osc52" => format!("osc52 | {}", if prefs.osc52_enabled { "on" } else { "off" }),
-        "ssh-mux" => format!("ssh-mux | {}", if prefs.ssh_mux_enabled { "on" } else { "off" }),
+        "osc52" => format!("osc52 | {}", flag(prefs.osc52_enabled)),
+        "ssh-mux" => format!("ssh-mux | {}", flag(prefs.ssh_mux_enabled)),
+        "gh-pr-poll" => format!("gh-pr-poll | {}", flag(prefs.pr_ci_enabled)),
         _ => format!("notify-secs | {}", prefs.notify_secs),
     }
 }
@@ -422,7 +425,7 @@ mod tests {
         assert_eq!(config.scrollback_lines, 15_000);
         assert_eq!(config.locale, UiLocale::Auto);
         assert!(config.osc52_enabled);
-        assert!(!config.ssh_mux_enabled);
+        assert!(!config.ssh_mux_enabled && !config.pr_ci_enabled);
         assert!(config.ssh_mux_hosts.is_empty());
         assert_eq!(config.notify_secs, 15);
     }
@@ -457,12 +460,12 @@ mod tests {
 
     #[test]
     fn parses_v1_pipe_preferences_with_clamping_and_validation() {
-        let text = "font | JetBrains Mono 11\nscrollback | 999999\nlocale | ru\nosc52 | off\nssh-mux | on\nnotify-secs | 9999\n";
+        let text = "font | JetBrains Mono 11\nscrollback | 999999\nlocale | ru\nosc52 | off\nssh-mux | on\ngh-pr-poll | on\nnotify-secs | 9999\n";
         let cfg = WorkspaceConfig::parse(text, Path::new("test.conf"));
         assert_eq!(cfg.font_desc, "JetBrains Mono 11");
         assert_eq!(cfg.scrollback_lines, MAX_SCROLLBACK_LINES);
         assert_eq!(cfg.locale, UiLocale::Ru);
-        assert!(!cfg.osc52_enabled && cfg.ssh_mux_enabled && cfg.notify_secs == MAX_NOTIFY_SECS);
+        assert!(!cfg.osc52_enabled && cfg.ssh_mux_enabled && cfg.pr_ci_enabled && cfg.notify_secs == MAX_NOTIFY_SECS);
     }
 
     #[test]
@@ -495,7 +498,7 @@ mod tests {
         assert_eq!(reparsed.locale, UiLocale::En);
         assert_eq!(reparsed.font_desc, "IBM Plex Mono 11");
         assert_eq!(reparsed.scrollback_lines, 30_000);
-        assert!(!reparsed.osc52_enabled && reparsed.ssh_mux_enabled);
+        assert!(!reparsed.osc52_enabled && reparsed.ssh_mux_enabled && reparsed.pr_ci_enabled);
         assert_eq!(reparsed.ssh_mux_hosts, ["bastion"]);
         assert_eq!(reparsed.notify_secs, 45);
         assert_eq!(reparsed.watch, ["devbox"]);
@@ -516,7 +519,8 @@ mod tests {
         fs::write(&path, initial).unwrap();
         let prefs = UserPrefs {
             theme: ThemeMode::Light, locale: UiLocale::En, font_desc: "IBM Plex Mono 11".into(),
-            scrollback_lines: 30_000, osc52_enabled: false, ssh_mux_enabled: true, notify_secs: 45,
+            scrollback_lines: 30_000, osc52_enabled: false, ssh_mux_enabled: true, pr_ci_enabled: true,
+            notify_secs: 45,
         };
         save_user_preferences(&path, &prefs).unwrap();
         let saved = fs::read_to_string(&path).unwrap();

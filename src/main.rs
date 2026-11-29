@@ -10,6 +10,10 @@ mod markdown;
 pub(crate) mod port_radar;
 #[path = "ui/ports_ui.rs"]
 pub(crate) mod ports_ui;
+#[path = "swarm/pr_ci.rs"]
+pub(crate) mod pr_ci;
+#[path = "swarm/pr_ci_ui.rs"]
+pub(crate) mod pr_ci_ui;
 pub(crate) mod remote;
 mod swarm;
 mod sys;
@@ -250,6 +254,7 @@ fn spawn_remote_ports_worker(ports_bg: port_radar::RemotePortScheduler) {
 fn spawn_background_workers(sched: &Schedulers) {
     spawn_mi_worker(sched.mi.clone());
     spawn_git_worker(sched.git.clone());
+    pr_ci::spawn_worker();
     spawn_remote_worker(sched.remote.clone());
     spawn_remote_ports_worker(sched.remote_ports.clone());
     spawn_ssh_worker(Arc::clone(&sched.box_state), Arc::clone(&sched.enabled_hosts));
@@ -392,6 +397,7 @@ fn run_app() {
     pty_tap::set_notify_threshold_secs(config.notify_secs);
     ssh_mux::set_enabled(config.ssh_mux_enabled);
     ssh_mux::set_hosts(&config.ssh_mux_hosts);
+    pr_ci::apply_global_pref(config.pr_ci_enabled);
     let initial_theme = theme_mode::load_initial_theme(config.theme);
     init_gtk_theme(initial_theme);
     assemble_and_install(config, initial_theme);
