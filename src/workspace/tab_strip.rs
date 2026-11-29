@@ -122,6 +122,7 @@ pub struct TabView {
     icon: *mut GtkWidget,
     label: *mut GtkWidget,
     status: *mut GtkWidget,
+    progress_bar: *mut GtkWidget,
     icon_cat: Cell<SessionCategory>,
     last_tip: RefCell<String>,
 }
@@ -176,7 +177,11 @@ impl TabView {
             gtk_box_pack_start(content, label, 1, 1, 0);
             let status = create_status_badge();
             gtk_box_pack_start(content, status, 0, 0, 0);
-            gtk_container_add(select, content);
+            let progress_bar = create_progress_bar();
+            let inner = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+            gtk_box_pack_start(inner, content, 1, 1, 0);
+            gtk_box_pack_end(inner, progress_bar, 0, 0, 0);
+            gtk_container_add(select, inner);
             connect_click(select, handlers.on_select, data);
             wire_tab_drag_events(select, data, handlers);
             gtk_box_pack_start(widget, select, 1, 1, 0);
@@ -190,6 +195,7 @@ impl TabView {
                 icon,
                 label,
                 status,
+                progress_bar,
                 icon_cat: Cell::new(category),
                 last_tip: RefCell::new(String::new()),
             }
@@ -227,12 +233,17 @@ impl TabView {
         let needs_approval = session.state.needs_approval();
         let working_secs = session.live_turn_secs(now);
         let tip = tooltip_for_session(session, needs_approval, working_secs);
+        let mut vtes = Vec::new();
+        session.panes.collect_vtes(session.vte, &mut vtes);
+        let vte_addrs: Vec<usize> = vtes.into_iter().map(|w| w as usize).collect();
+        let progress = crate::osc_ext::session_progress(&vte_addrs);
         TabUpdate {
             widget: self.widget,
             select: self.select,
             icon: self.icon,
             label: self.label,
             status: self.status,
+            progress_bar: self.progress_bar,
             new_icon: self.take_icon_change(session.effective_category()),
             new_tip: self.take_tooltip_change(&tip),
             title: session.title.clone(),
@@ -241,6 +252,7 @@ impl TabView {
             unread: session.unread,
             needs_approval,
             working_secs,
+            progress,
         }
     }
 
@@ -261,6 +273,7 @@ impl TabView {
             icon: ptr::null_mut(),
             label: ptr::null_mut(),
             status: ptr::null_mut(),
+            progress_bar: ptr::null_mut(),
             icon_cat: Cell::new(category),
             last_tip: RefCell::new(String::new()),
         }
@@ -278,6 +291,7 @@ pub struct TabUpdate {
     icon: *mut GtkWidget,
     label: *mut GtkWidget,
     status: *mut GtkWidget,
+    progress_bar: *mut GtkWidget,
     new_icon: Option<SessionCategory>,
     new_tip: Option<String>,
     title: String,
@@ -286,6 +300,7 @@ pub struct TabUpdate {
     unread: bool,
     needs_approval: bool,
     working_secs: Option<u64>,
+    progress: Option<crate::osc_ext::OscProgress>,
 }
 
 impl TabUpdate {
@@ -298,6 +313,7 @@ impl TabUpdate {
         set_class(self.widget, "tab-approval", self.needs_approval);
         set_class(self.widget, "tab-ready", self.unread && !self.active && !self.needs_approval);
         let _ = sync_status_badge(self.status, self.needs_approval, self.working_secs);
+        crate::osc_ext::apply_progress_bar(self.progress_bar, self.progress);
         sync_tab_title(self.label, &self.title);
         if let Some(tip) = &self.new_tip {
             set_tooltip(self.select, tip);
@@ -312,6 +328,16 @@ fn create_title_label() -> *mut GtkWidget {
         gtk_label_set_ellipsize(label, PANGO_ELLIPSIZE_END);
         gtk_label_set_max_width_chars(label, 22);
         label
+    }
+}
+
+fn create_progress_bar() -> *mut GtkWidget {
+    unsafe {
+        let pbar = gtk_progress_bar_new();
+        add_class(pbar, "tab-progress");
+        gtk_widget_set_no_show_all(pbar, 1);
+        gtk_widget_set_visible(pbar, 0);
+        pbar
     }
 }
 

@@ -81,6 +81,10 @@ impl CmdMarkHistory {
         !self.marks.is_empty()
     }
 
+    pub fn marks(&self) -> &VecDeque<CmdMark> {
+        &self.marks
+    }
+
     pub fn has_failed(&self) -> bool {
         self.last_failed_command().is_some()
     }
@@ -446,7 +450,10 @@ pub fn enqueue_osc133_event(vte_addr: usize, ev: &OscEvent, lf: u64) {
         OscEvent::CommandStart => Osc133MarkKind::CommandStart,
         OscEvent::CommandExecuted => Osc133MarkKind::CommandExecuted,
         OscEvent::CommandFinish { exit_code } => Osc133MarkKind::CommandFinish { exit_code },
-        OscEvent::Osc52Write(_) | OscEvent::Osc52BlockedQuery => return,
+        OscEvent::Osc52Write(_)
+        | OscEvent::Osc52BlockedQuery
+        | OscEvent::Progress(_)
+        | OscEvent::Notify(_) => return,
     };
     if vte_addr == 0 {
         return;
@@ -479,6 +486,7 @@ fn apply_mark_to_live_vte(vte: *mut GtkWidget, kind: Osc133MarkKind, lf: u64) {
             String::new()
         };
         pane.cmd_marks.apply_event(kind, row, col, lf, hint);
+        unsafe { gtk_widget_queue_draw(vte) };
         Some(())
     });
 }
