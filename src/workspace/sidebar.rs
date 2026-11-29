@@ -1028,11 +1028,14 @@ fn compute_row_metrics(
     let snap = session.telemetry.snapshot();
     let health = crate::agent_handoff::ContextHealth::from_snapshot(snap);
     let ctx_badge = snap.compact_context_badge();
+    let act_badge = snap.activity.compact_badge();
     let mi_str = format_mi_badge(eff_cat, mi);
     let agents = crate::pane_radar::format_agents_badge(session.pane_registry.active_agent_count());
-    let metric = combine_metric_parts(ctx_badge.as_deref(), &combine_metric_parts(agents.as_deref(), &mi_str));
-    let mi_tip = format_metric_tooltip(&mi_str, local_project_root(session).as_deref());
-    let tip = combine_metric_parts(health.tooltip_note(crate::i18n::current_locale()).as_deref(), &combine_metric_parts(ctx_badge.as_deref(), &mi_tip));
+    let tail = combine_metric_parts(act_badge.as_deref(), &combine_metric_parts(agents.as_deref(), &mi_str));
+    let metric = combine_metric_parts(ctx_badge.as_deref(), &tail);
+    let locale = crate::i18n::current_locale();
+    let step_tip = combine_metric_parts(snap.activity.tooltip_section(locale).as_deref(), &format_metric_tooltip(&mi_str, local_project_root(session).as_deref()));
+    let tip = combine_metric_parts(health.tooltip_note(locale).as_deref(), &combine_metric_parts(ctx_badge.as_deref(), &step_tip));
     (metric, tip, snap.alert_level(), health)
 }
 

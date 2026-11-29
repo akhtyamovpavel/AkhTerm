@@ -235,6 +235,7 @@ fn accumulate_agy_usage(snap: &mut TokenSnapshot, in_tok: u64, cache_tok: u64, o
 }
 
 fn apply_agy_line(line: &str, snap: &mut TokenSnapshot) {
+    crate::telemetry::agent_activity::apply_agy_activity(line, &mut snap.activity);
     let in_tok = json_u64(line, "input_tokens").unwrap_or(0);
     let cache_tok = json_u64(line, "cache_read_tokens").unwrap_or(0);
     let out_tok = json_u64(line, "output_tokens").unwrap_or(0);
@@ -286,6 +287,7 @@ fn apply_claude_line(
     last_msg_id: &mut String,
     last_msg_usage: &mut (u64, u64, u64, u64),
 ) {
+    crate::telemetry::agent_activity::apply_claude_activity(line, &mut snap.activity);
     let Some((msg_id, cur)) = extract_claude_usage(line) else { return };
     snap.source = TelemetrySource::Claude;
     let repeated = !msg_id.is_empty() && msg_id == *last_msg_id;
