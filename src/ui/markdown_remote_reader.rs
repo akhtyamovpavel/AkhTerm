@@ -65,6 +65,11 @@ impl Reader {
     }
 }
 
+enum RemotePayload {
+    Text(String),
+    Image(Vec<u8>),
+}
+
 pub fn open_remote(doc: RemoteDocument) {
     let request = READER.with_borrow_mut(|slot| slot.as_mut()?.show_remote(&doc));
     let Some(id) = request else { return };
@@ -73,23 +78,33 @@ pub fn open_remote(doc: RemoteDocument) {
     };
     app_state::set_footer_message(text::MD_LOADING.as_str());
     std::thread::spawn(move || {
-        let result = conn.read(&doc.path);
-        on_gtk_idle(move || complete(id, result));
+        let result = if preview_image::is_image_path(&doc.path) {
+            conn.read_bytes(&doc.path).map(RemotePayload::Image)
+        } else {
+            conn.read(&doc.path).map(RemotePayload::Text)
+        };
+        on_gtk_idle(move || complete_payload(id, result));
     });
 }
 
-pub(super) fn complete(id: u64, result: std::io::Result<String>) {
+fn complete_payload(id: u64, result: std::io::Result<RemotePayload>) {
     READER.with_borrow_mut(|r| {
         let Some(r) = r.as_mut().filter(|r| r.request == Some(id)) else {
             return;
         };
         r.request = None;
         match result {
-            Ok(source) => {
+            Ok(RemotePayload::Text(source)) => {
                 r.update(source, true);
                 app_state::set_footer_message(&r.path.display().to_string());
             }
+            Ok(RemotePayload::Image(bytes)) => r.show_image_payload(&bytes),
             Err(err) => app_state::set_footer_message(&format!("{} · {err}", r.path.display())),
         }
     });
+}
+
+#[cfg(test)]
+pub(super) fn complete(id: u64, result: std::io::Result<String>) {
+    complete_payload(id, result.map(RemotePayload::Text));
 }

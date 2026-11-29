@@ -106,6 +106,7 @@ pub struct PaneRecord {
     pub telemetry: SessionTelemetry,
     pub last_exit_code: Option<i32>,
     pub hook_state: Option<PaneHookState>,
+    pub custom_badge: Option<String>,
     pub cmd_marks: crate::cmd_marks::CmdMarkHistory,
 }
 
@@ -146,6 +147,7 @@ impl PaneRecord {
             telemetry: SessionTelemetry::default(),
             last_exit_code: None,
             hook_state: None,
+            custom_badge: None,
             cmd_marks: crate::cmd_marks::CmdMarkHistory::default(),
         }
     }
@@ -166,6 +168,18 @@ impl PaneRecord {
             self.osc_title.clear();
             self.cmd_marks.clear();
         }
+    }
+
+    pub fn format_ctx_badge(&self, usage: String) -> String {
+        match self.custom_badge.as_deref().filter(|b| !b.is_empty()) {
+            Some(b) if usage.is_empty() => b.to_owned(),
+            Some(b) => format!("{b} · {usage}"),
+            None => usage,
+        }
+    }
+
+    pub fn format_opt_ctx_badge(reg: Option<&Self>, usage: String) -> String {
+        match reg { Some(p) => p.format_ctx_badge(usage), None => usage }
     }
 
     pub fn set_state(&mut self, next: WorkState, now: Instant) {

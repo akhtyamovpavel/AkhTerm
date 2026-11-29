@@ -139,6 +139,7 @@ extern "C" {
 
     // GLib / GObject
     pub fn g_free(mem: *mut c_void);
+    pub fn g_error_free(error: *mut c_void);
     pub fn g_strfreev(str_array: *mut *mut c_char);
     pub fn g_set_prgname(prgname: *const c_char);
     pub fn g_get_prgname() -> *const c_char;
@@ -300,8 +301,11 @@ extern "C" {
     pub fn gtk_toggle_button_new_with_label(label: *const c_char) -> *mut GtkWidget;
     pub fn gtk_toggle_button_get_active(toggle_button: *mut GtkToggleButton) -> c_int;
     pub fn gtk_toggle_button_set_active(toggle_button: *mut GtkToggleButton, is_active: c_int);
+    pub fn gtk_image_new() -> *mut GtkWidget;
     pub fn gtk_image_new_from_icon_name(icon_name: *const c_char, size: c_int) -> *mut GtkWidget;
     pub fn gtk_image_set_from_icon_name(image: *mut GtkWidget, icon_name: *const c_char, size: c_int);
+    pub fn gtk_image_set_from_pixbuf(image: *mut GtkWidget, pixbuf: *mut GdkPixbuf);
+    pub fn gtk_image_clear(image: *mut GtkWidget);
     pub fn gtk_expander_new(label: *const c_char) -> *mut GtkWidget;
     pub fn gtk_expander_set_expanded(expander: *mut GtkWidget, expanded: c_int);
     pub fn gtk_expander_set_label_widget(expander: *mut GtkWidget, label: *mut GtkWidget);
@@ -485,6 +489,13 @@ extern "C" {
     pub fn gtk_file_chooser_get_filenames(chooser: *mut GtkWidget) -> *mut c_void;
     pub fn gtk_file_chooser_set_current_folder(chooser: *mut GtkWidget, filename: *const c_char) -> c_int;
     pub fn gtk_file_chooser_set_current_name(chooser: *mut GtkWidget, name: *const c_char);
+    pub fn gdk_pixbuf_loader_new() -> *mut c_void;
+    pub fn gdk_pixbuf_loader_write(loader: *mut c_void, buf: *const u8, count: usize, error: *mut *mut c_void) -> c_int;
+    pub fn gdk_pixbuf_loader_close(loader: *mut c_void, error: *mut *mut c_void) -> c_int;
+    pub fn gdk_pixbuf_loader_get_pixbuf(loader: *mut c_void) -> *mut GdkPixbuf;
+    pub fn gdk_pixbuf_get_width(pixbuf: *const GdkPixbuf) -> c_int;
+    pub fn gdk_pixbuf_get_height(pixbuf: *const GdkPixbuf) -> c_int;
+    pub fn gdk_pixbuf_scale_simple(src: *const GdkPixbuf, dest_width: c_int, dest_height: c_int, interp_type: c_int) -> *mut GdkPixbuf;
     pub fn gdk_pixbuf_new(
         colorspace: c_int,
         has_alpha: c_int,

@@ -101,7 +101,7 @@ extern "C" fn on_open_clicked(_btn: *mut GtkWidget, data: *mut c_void) {
 
 fn open_local_entry(full_path: &str) {
     let path = PathBuf::from(full_path);
-    if crate::markdown::accepts(&path) {
+    if crate::markdown::accepts_preview(&path) {
         crate::markdown::open(&path);
     } else {
         let _ = crate::platform::open_containing_folder(&path);
@@ -109,7 +109,7 @@ fn open_local_entry(full_path: &str) {
 }
 
 fn open_remote_entry(route: &SshRoute, host: &str, full_path: &str) {
-    if crate::markdown::accepts(Path::new(full_path)) {
+    if crate::markdown::accepts_preview(Path::new(full_path)) {
         if let Some(doc) = crate::markdown::remote_document(active_terminal_vte(), full_path) {
             crate::markdown::open_remote(doc);
             return;
