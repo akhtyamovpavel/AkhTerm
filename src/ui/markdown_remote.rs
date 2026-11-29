@@ -33,11 +33,22 @@ impl Connection {
     }
 
     pub fn read(&self, path: &Path) -> io::Result<String> {
-        let script = read_command(path)?;
+        let script = read_sized_command(path, file::MAX_BYTES)?;
         let mut child = self.0.spawn(&script, Stdio::null(), "15")?;
         let result = file::read_text(child.stdout.take().expect("piped SSH output"));
         if !child.wait()?.success() {
             return Err(io::Error::other("SSH could not read this file"));
+        }
+        result
+    }
+
+    pub fn read_bytes(&self, path: &Path) -> io::Result<Vec<u8>> {
+        let script = read_sized_command(path, super::preview_image::MAX_IMAGE_BYTES)?;
+        let mut child = self.0.spawn(&script, Stdio::null(), "20")?;
+        let out = child.stdout.take().expect("piped SSH output");
+        let result = super::preview_image::read_bounded_bytes(out);
+        if !child.wait()?.success() {
+            return Err(io::Error::other("SSH could not read this image"));
         }
         result
     }
@@ -63,12 +74,9 @@ fn quote_absolute_path(path: &Path) -> io::Result<String> {
     Ok(proc_radar::shell_quote(raw))
 }
 
-fn read_command(path: &Path) -> io::Result<String> {
+fn read_sized_command(path: &Path, max_bytes: u64) -> io::Result<String> {
     let name = quote_absolute_path(path)?;
-    Ok(format!(
-        "test -f {name} && head -c {} < {name}",
-        file::MAX_BYTES + 1
-    ))
+    Ok(format!("test -f {name} && head -c {} < {name}", max_bytes + 1))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,7 +137,8 @@ pub fn candidate(raw: &str) -> Option<PathBuf> {
 
 pub fn preview_path(value: &str) -> Option<PathBuf> {
     let path = Path::new(value);
-    (file::accepts(path) && !value.chars().any(char::is_control)).then(|| path.to_owned())
+    let ok = file::accepts(path) || super::preview_image::is_image_path(path);
+    (ok && !value.chars().any(char::is_control)).then(|| path.to_owned())
 }
 
 pub fn resolve(path: &Path, cwd: Option<&Path>) -> Option<PathBuf> {

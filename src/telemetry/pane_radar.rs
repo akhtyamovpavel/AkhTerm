@@ -558,8 +558,9 @@ fn pane_elapsed(s: &TermSession, idx: usize, active: bool, reg: Option<&PaneReco
 }
 
 fn pane_ctx_text(s: &TermSession, idx: usize, reg: Option<&PaneRecord>) -> String {
-    reg.map(|p| p.telemetry.snapshot()).or_else(|| (idx == 0).then(|| s.telemetry.snapshot()))
-        .and_then(|snap| snap.usage_badge()).unwrap_or_default()
+    let usage = reg.map(|p| p.telemetry.snapshot()).or_else(|| (idx == 0).then(|| s.telemetry.snapshot()))
+        .and_then(|snap| snap.usage_badge()).unwrap_or_default();
+    PaneRecord::format_opt_ctx_badge(reg, usage)
 }
 
 fn hook_dot_class(state: HookState) -> &'static str {

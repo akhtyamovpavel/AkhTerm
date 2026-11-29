@@ -6,6 +6,8 @@ mod file;
 pub use file::accepts;
 #[path = "markdown_origin.rs"]
 mod origin;
+#[path = "preview_image.rs"]
+mod preview_image;
 #[path = "markdown_quote.rs"]
 mod quote;
 #[path = "markdown_remote.rs"]
@@ -18,6 +20,10 @@ pub(crate) use origin::is_current;
 pub(crate) use origin::{targets, Target};
 pub(crate) use quote::deliver;
 pub use remote_reader::open_remote;
+
+pub fn accepts_preview(path: &Path) -> bool {
+    file::accepts(path) || preview_image::is_image_path(path)
+}
 #[cfg(test)]
 #[path = "markdown_tests.rs"]
 mod tests;
@@ -44,7 +50,9 @@ struct Reader {
     root: *mut GtkWidget,
     name: *mut GtkWidget,
     search: *mut GtkWidget,
+    actions: *mut GtkWidget,
     scroll: *mut GtkWidget,
+    image: preview_image::ImageView,
     buffer: buffer::Buffer,
     path: PathBuf,
     entry: *mut GtkWidget,
@@ -53,6 +61,7 @@ struct Reader {
     picker: quote::Picker,
     request: Option<u64>,
     stamp: Option<(SystemTime, u64)>,
+    inline: bool,
     source: String,
     blocks: Vec<(usize, usize)>,
 }
@@ -135,12 +144,13 @@ fn build_search_entry(root: *mut GtkWidget) -> *mut GtkWidget {
     }
 }
 
-fn build_action_bar(root: *mut GtkWidget) {
+fn build_action_bar(root: *mut GtkWidget) -> *mut GtkWidget {
     unsafe {
         let actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
         button(actions, text::MD_CODE, copy_code);
         button(actions, text::MD_PASTE, paste);
         gtk_box_pack_start(root, actions, 0, 1, 0);
+        actions
     }
 }
 
@@ -175,13 +185,14 @@ pub fn mount(parent: *mut GtkWidget, terminal: *mut GtkWidget) {
     let (name, refresh) = build_header_bar(root);
     let entry = remote_reader::mount_path(root);
     let search = build_search_entry(root);
-    build_action_bar(root);
+    let actions = build_action_bar(root);
     let picker = quote::Picker::mount(root);
     let (scroll, buffer) = build_reader_scroll(root);
+    let image = preview_image::ImageView::mount(root);
     finalize_reader_root(root);
     READER.replace(Some(Reader {
-        pane, root, name, search, scroll, buffer, entry, refresh, picker,
-        path: PathBuf::new(), remote: None, request: None, stamp: None,
+        pane, root, name, search, actions, scroll, image, buffer, entry, refresh, picker,
+        path: PathBuf::new(), remote: None, request: None, stamp: None, inline: false,
         source: String::new(), blocks: Vec::new(),
     }));
 }
@@ -228,6 +239,18 @@ impl Reader {
         }
     }
 
+    fn show_text_chrome(&self, is_text: bool) {
+        let flag = i32::from(is_text);
+        unsafe {
+            gtk_widget_set_visible(self.search, flag);
+            gtk_widget_set_visible(self.actions, flag);
+            gtk_widget_set_visible(self.scroll, flag);
+        }
+        if is_text {
+            self.image.hide_and_clear();
+        }
+    }
+
     fn show(&self) {
         self.update_header();
         let remote = self.remote.is_some();
@@ -239,7 +262,21 @@ impl Reader {
         self.reveal_root();
     }
 
+    fn show_image_payload(&self, bytes: &[u8]) {
+        let half = unsafe { gtk_widget_get_allocated_width(self.pane) } / 2;
+        let max_w = if half > 120 { half - 24 } else { 520 };
+        match self.image.show_bytes(bytes, max_w) {
+            Ok(meta) => {
+                self.show_text_chrome(false);
+                self.show();
+                app_state::set_footer_message(&format!("{} · {meta}", self.path.display()));
+            }
+            Err(err) => app_state::set_footer_message(&format!("{} · {err}", self.path.display())),
+        }
+    }
+
     fn update(&mut self, source: String, preserve: bool) {
+        self.show_text_chrome(true);
         let (start, end) = self.buffer.bounds();
         let adj = unsafe { gtk_scrolled_window_get_vadjustment(self.scroll) };
         let y = unsafe { gtk_adjustment_get_value(adj) };
@@ -277,16 +314,27 @@ impl Reader {
     }
 
     fn reload_local(&mut self) {
+        if self.inline {
+            return;
+        }
         let observed = stamp(&self.path);
         if self.stamp == observed {
             return;
         }
         self.stamp = observed;
+        if preview_image::is_image_path(&self.path) {
+            match preview_image::read_local_bytes(&self.path) {
+                Ok(bytes) => self.show_image_payload(&bytes),
+                Err(err) => app_state::set_footer_message(&format!("{} · {err}", self.path.display())),
+            }
+            return;
+        }
         match file::read(&self.path) {
             Ok(source) => self.update(source, true),
             Err(err) => app_state::set_footer_message(&format!("{} · {err}", self.path.display())),
         }
     }
+
     fn apply_local(
         &mut self,
         path: &Path,
@@ -294,13 +342,42 @@ impl Reader {
         observed: Option<(SystemTime, u64)>,
         source: String,
     ) {
-        let preserve = self.remote.is_none() && self.path == path;
+        let preserve = !self.inline && self.remote.is_none() && self.path == path;
         self.remote = None;
         self.request = None;
+        self.inline = false;
         self.picker.reset(origin.as_ref());
         self.path = path.to_path_buf();
         self.stamp = observed;
         self.update(source, preserve);
+        self.show();
+    }
+
+    fn apply_local_image(
+        &mut self,
+        path: &Path,
+        observed: Option<(SystemTime, u64)>,
+        bytes: &[u8],
+    ) {
+        self.remote = None;
+        self.request = None;
+        self.inline = false;
+        self.picker.reset(None);
+        self.source.clear();
+        self.blocks.clear();
+        self.path = path.to_path_buf();
+        self.stamp = observed;
+        self.show_image_payload(bytes);
+    }
+
+    fn apply_inline(&mut self, title: &str, source: String, origin: Option<Origin>) {
+        self.remote = None;
+        self.request = None;
+        self.inline = true;
+        self.picker.reset(origin.as_ref());
+        self.path = PathBuf::from(title);
+        self.stamp = None;
+        self.update(source, false);
         self.show();
     }
 }
@@ -311,6 +388,18 @@ pub fn open(path: &Path) {
 
 pub fn open_local(path: &Path, origin: Option<Origin>) {
     let observed = stamp(path);
+    if preview_image::is_image_path(path) {
+        let bytes = match preview_image::read_local_bytes(path) {
+            Ok(bytes) => bytes,
+            Err(err) => return app_state::set_footer_message(&format!("{} · {err}", path.display())),
+        };
+        READER.with_borrow_mut(|r| {
+            if let Some(r) = r {
+                r.apply_local_image(path, observed, &bytes);
+            }
+        });
+        return;
+    }
     let source = match file::read(path) {
         Ok(text) => text,
         Err(err) => return app_state::set_footer_message(&format!("{} · {err}", path.display())),
@@ -320,6 +409,27 @@ pub fn open_local(path: &Path, origin: Option<Origin>) {
             r.apply_local(path, origin, observed, source);
         }
     });
+}
+
+pub fn open_inline_text(title: &str, source: String, origin: Option<Origin>) {
+    READER.with_borrow_mut(|r| {
+        if let Some(r) = r {
+            r.apply_inline(title, source, origin);
+        }
+    });
+}
+
+#[cfg(test)]
+pub(super) fn preview_visibility_for_test() -> (bool, bool) {
+    READER.with_borrow(|slot| {
+        let Some(r) = slot else { return (false, false) };
+        unsafe {
+            (
+                gtk_widget_get_visible(r.image.scroll) != 0,
+                gtk_widget_get_visible(r.scroll) != 0,
+            )
+        }
+    })
 }
 
 pub fn reload() {

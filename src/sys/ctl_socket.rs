@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::fs::{self, Permissions};
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -15,13 +16,23 @@ use crate::sys::ctl_protocol::{
     decode_request, decode_response, encode_request, encode_response, CtlRequest, CtlResponse,
 };
 
-const MAX_LINE_BYTES: u64 = 256 * 1024;
+const MAX_LINE_BYTES: u64 = 1024 * 1024;
 const MAX_CONCURRENT_CLIENTS: usize = 16;
 const CLIENT_IO_TIMEOUT: Duration = Duration::from_secs(3);
 const REPLY_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+const SOL_SOCKET: i32 = 1;
+const SO_PEERCRED: i32 = 17;
+
+#[repr(C)]
+struct UCred {
+    pid: i32,
+    uid: u32,
+    gid: u32,
+}
 
 extern "C" {
     fn getuid() -> u32;
+    fn getsockopt(fd: i32, level: i32, optname: i32, optval: *mut std::ffi::c_void, optlen: *mut u32) -> i32;
 }
 
 static ACTIVE_SOCKET: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
@@ -236,9 +247,28 @@ fn spawn_client_worker(
         });
 }
 
+pub fn verify_peer_uid(stream: &UnixStream, expected_uid: u32) -> io::Result<u32> {
+    let mut cred = UCred { pid: -1, uid: u32::MAX, gid: u32::MAX };
+    let mut len = std::mem::size_of::<UCred>() as u32;
+    let rc = unsafe { getsockopt(stream.as_raw_fd(), SOL_SOCKET, SO_PEERCRED, (&mut cred as *mut UCred).cast(), &mut len) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if cred.uid != expected_uid {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "peer uid mismatch"));
+    }
+    Ok(cred.uid)
+}
+
 fn handle_client_stream(stream: UnixStream, queue: CtlQueue, on_wake: Option<WakeCallback>) {
     let _ = stream.set_read_timeout(Some(CLIENT_IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(CLIENT_IO_TIMEOUT));
+    if verify_peer_uid(&stream, current_uid()).is_err() {
+        let _ = write_response_line(&stream, &CtlResponse::Error {
+            message: "peer credentials rejected".into(),
+        });
+        return;
+    }
     let Some(line) = read_bounded_line(&stream) else {
         return;
     };
@@ -383,7 +413,7 @@ mod tests {
                     pane_id: "1".into(), tab_id: 1, tab_title: "Work".into(), active_tab: true,
                     focused_pane: true, agent: "Claude".into(), state: "working".into(),
                     hook_state: Some("working".into()), hook_title: None, hook_message: None,
-                    cwd: "/tmp".into(), pid: 42, ssh_host: None, unread: false,
+                    badge: None, cwd: "/tmp".into(), pid: 42, ssh_host: None, unread: false,
                 }],
             },
             CtlRequest::Focus { pane_id } => CtlResponse::Ok { message: Some(format!("focused {pane_id}")) },
@@ -396,6 +426,7 @@ mod tests {
             CtlRequest::OpenDoc { path, .. } => CtlResponse::Ok { message: Some(format!("opened {path}")) },
             CtlRequest::Capture { pane_id, .. } => CtlResponse::Capture { pane_id, lines: vec!["ok".into()] },
             CtlRequest::SendKey { pane_id, key } => CtlResponse::Ok { message: Some(format!("key {key} -> {pane_id}")) },
+            _ => CtlResponse::Ok { message: Some("v2".into()) },
         }
     }
 
@@ -474,5 +505,14 @@ mod tests {
         assert_eq!(resolve_socket_path(Some(&dir), 1000, 77), dir.join("akhterm-77.sock"));
         assert_eq!(resolve_socket_path(None, 1000, 77), PathBuf::from("/tmp/akhterm-1000-77.sock"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn verifies_so_peercred_uid_and_rejects_mismatch() {
+        let (a, _b) = UnixStream::pair().expect("unix socket pair");
+        let uid = current_uid();
+        assert_eq!(verify_peer_uid(&a, uid).expect("matching peer uid"), uid);
+        let err = verify_peer_uid(&a, uid.wrapping_add(1)).expect_err("mismatch rejected");
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
     }
 }

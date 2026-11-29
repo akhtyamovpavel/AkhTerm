@@ -2,6 +2,9 @@
 
 use crate::sys::json_lite::{format_compact, parse_json, JsonVal};
 
+#[path = "ctl_protocol_v2.rs"]
+pub(crate) mod v2;
+
 #[allow(unused_imports)]
 pub use crate::sys::json_lite::{escape_json_str, quote_json};
 
@@ -56,32 +59,25 @@ pub enum CtlRequest {
         pane_id: Option<String>,
         path: String,
     },
-    Capture {
-        pane_id: String,
-        lines: usize,
-    },
-    SendKey {
-        pane_id: String,
-        key: String,
-    },
+    Capture { pane_id: String, lines: usize },
+    SendKey { pane_id: String, key: String },
+    NewTab { cwd: Option<String>, ssh: Option<String>, tmux: Option<String>, title: Option<String>, cmd: Option<String> },
+    Split { pane_id: Option<String>, vertical: bool },
+    Close { pane_id: Option<String>, tab_id: Option<usize> },
+    Tail { pane_id: String, lines: usize },
+    Broadcast { text: String, enter: bool, panes: Option<Vec<String>>, all_tabs: bool },
+    Checkpoint { pane_id: Option<String>, label: Option<String> },
+    SetBadge { pane_id: String, text: Option<String> },
+    Preview { pane_id: Option<String>, path: Option<String>, content: Option<String>, title: Option<String> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaneStatusItem {
-    pub pane_id: String,
-    pub tab_id: usize,
-    pub tab_title: String,
-    pub active_tab: bool,
-    pub focused_pane: bool,
-    pub agent: String,
-    pub state: String,
-    pub hook_state: Option<String>,
-    pub hook_title: Option<String>,
-    pub hook_message: Option<String>,
-    pub cwd: String,
-    pub pid: i32,
-    pub ssh_host: Option<String>,
-    pub unread: bool,
+    pub pane_id: String, pub tab_id: usize, pub tab_title: String, pub active_tab: bool,
+    pub focused_pane: bool, pub agent: String, pub state: String,
+    pub hook_state: Option<String>, pub hook_title: Option<String>, pub hook_message: Option<String>,
+    pub badge: Option<String>, pub cwd: String, pub pid: i32,
+    pub ssh_host: Option<String>, pub unread: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,6 +197,7 @@ fn request_to_json(req: &CtlRequest) -> JsonVal {
         CtlRequest::OpenDoc { pane_id, path } => open_doc_to_json(pane_id, path),
         CtlRequest::Capture { pane_id, lines } => capture_to_json(pane_id, *lines),
         CtlRequest::SendKey { pane_id, key } => send_key_to_json(pane_id, key),
+        other => v2::encode_v2_request(other),
     }
 }
 
@@ -239,7 +236,8 @@ pub fn decode_request(line: &str) -> Result<CtlRequest, String> {
         "open_doc" | "open-doc" => decode_open_doc_req(&val),
         "capture" => decode_capture_req(&val),
         "send_key" | "send-key" => decode_send_key_req(&val),
-        other => Err(format!("unknown command '{other}'")),
+        other => v2::decode_v2_request(other, &val)
+            .unwrap_or_else(|| Err(format!("unknown command '{other}'"))),
     }
 }
 
@@ -263,7 +261,7 @@ fn pane_to_json(p: &PaneStatusItem) -> JsonVal {
         ("focused_pane".into(), JsonVal::Bool(p.focused_pane)), ("agent".into(), j_str(&p.agent)),
         ("state".into(), j_str(&p.state)), ("hook_state".into(), j_opt_str(&p.hook_state)),
         ("hook_title".into(), j_opt_str(&p.hook_title)), ("hook_message".into(), j_opt_str(&p.hook_message)),
-        ("cwd".into(), j_str(&p.cwd)), ("pid".into(), j_num(p.pid)),
+        ("badge".into(), j_opt_str(&p.badge)), ("cwd".into(), j_str(&p.cwd)), ("pid".into(), j_num(p.pid)),
         ("ssh_host".into(), j_opt_str(&p.ssh_host)), ("unread".into(), JsonVal::Bool(p.unread)),
     ])
 }
@@ -276,7 +274,8 @@ fn pane_from_json(val: &JsonVal) -> Result<PaneStatusItem, String> {
         active_tab: field_bool(val, "active_tab"), focused_pane: field_bool(val, "focused_pane"),
         agent: field_str(val, "agent").unwrap_or_default(), state: field_str(val, "state").unwrap_or_default(),
         hook_state: field_opt_str(val, "hook_state"), hook_title: field_opt_str(val, "hook_title"),
-        hook_message: field_opt_str(val, "hook_message"), cwd: field_str(val, "cwd").unwrap_or_default(),
+        hook_message: field_opt_str(val, "hook_message"), badge: field_opt_str(val, "badge"),
+        cwd: field_str(val, "cwd").unwrap_or_default(),
         pid: val.get("pid").and_then(JsonVal::as_i64).unwrap_or(0) as i32,
         ssh_host: field_opt_str(val, "ssh_host"), unread: field_bool(val, "unread"),
     })
@@ -375,8 +374,8 @@ mod tests {
             pane_id: "5".into(), tab_id: 2, tab_title: "Проект \"ЦУ\"".into(),
             active_tab: true, focused_pane: true, agent: "Claude".into(), state: "waiting".into(),
             hook_state: Some("waiting".into()), hook_title: Some("Claude Code".into()),
-            hook_message: Some("Approve \"git push\"?\nLine 2".into()), cwd: "/home/dev/проект".into(),
-            pid: 9991, ssh_host: Some("gpu-box".into()), unread: true,
+            hook_message: Some("Approve \"git push\"?\nLine 2".into()), badge: None,
+            cwd: "/home/dev/проект".into(), pid: 9991, ssh_host: Some("gpu-box".into()), unread: true,
         }
     }
 

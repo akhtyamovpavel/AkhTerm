@@ -373,7 +373,7 @@ fn append_vte_link_items(menu: *mut GtkWidget, spec: &VteMenuSpec, dispatch: &Di
         return;
     }
     if let Some(local_path) = resolve_local_link_path(url) {
-        if spec.is_local && crate::markdown::accepts(&local_path) {
+        if spec.is_local && crate::markdown::accepts_preview(&local_path) {
             let preview = ContextAction::PreviewMarkdown(local_path.clone(), crate::markdown::for_vte(spec.vte));
             items.push(append_bound_item(menu, text::MD_PREVIEW.as_ptr(), true, preview, dispatch));
         }

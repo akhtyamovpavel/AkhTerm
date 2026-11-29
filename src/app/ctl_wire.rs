@@ -95,6 +95,7 @@ pub(crate) fn dispatch_request(req: CtlRequest) -> CtlResponse {
         CtlRequest::OpenDoc { pane_id, path } => handle_open_doc(pane_id.as_deref(), &path),
         CtlRequest::Capture { pane_id, lines } => handle_capture(&pane_id, lines),
         CtlRequest::SendKey { pane_id, key } => handle_send_key(&pane_id, &key),
+        other => crate::app::ctl_wire_v2::dispatch_v2_request(other),
     }
 }
 
@@ -116,7 +117,8 @@ fn build_pane_status(s: &TermSession, p: &PaneRecord, active_tab: bool, now: Ins
         pane_id: p.id.raw().to_string(), tab_id: s.id, tab_title: s.title.clone(), active_tab,
         focused_pane: active_tab && s.active_vte() == p.vte, agent: p.effective_agent(), state,
         hook_state: hook.map(|h| h.state.as_str().to_owned()), hook_title: hook.and_then(|h| h.title.clone()),
-        hook_message: hook.and_then(|h| h.message.clone()), cwd, pid: p.child_pid, ssh_host, unread: p.unread,
+        hook_message: hook.and_then(|h| h.message.clone()), badge: p.custom_badge.clone(),
+        cwd, pid: p.child_pid, ssh_host, unread: p.unread,
     }
 }
 

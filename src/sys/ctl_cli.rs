@@ -7,6 +7,9 @@ use crate::sys::agent_hooks::{install_hooks, HookAgent, HookInstallOutcome, Inst
 use crate::sys::ctl_protocol::{encode_response, CtlRequest, CtlResponse, HookState, PaneStatusItem};
 use crate::sys::ctl_socket::{discover_socket, send_request};
 
+#[path = "ctl_cli_v2.rs"]
+pub(crate) mod v2;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CliCommand {
     Help,
@@ -27,7 +30,7 @@ pub fn try_run(args: &[String]) -> Option<ExitCode> {
     }
     let env_pane = std::env::var("AKHTERM_PANE_ID").ok().filter(|v| !v.is_empty());
     let cwd = std::env::current_dir().ok();
-    match parse_cli_args(&args[1..], env_pane.as_deref(), cwd.as_deref()) {
+    match parse_cli_with_stdin(&args[1..], env_pane.as_deref(), cwd.as_deref(), &mut v2::read_bounded_stdin) {
         Ok(cmd) => Some(execute_cli_command(cmd)),
         Err(err) => {
             eprintln!("akhterm: {err}");
@@ -42,7 +45,11 @@ fn dispatch_subcommand(
     socket: Option<PathBuf>,
     env_pane: Option<&str>,
     cwd: Option<&std::path::Path>,
+    read_stdin: &mut impl FnMut() -> Result<String, String>,
 ) -> Result<CliCommand, String> {
+    if let Some(res) = v2::parse_v2_subcommand(sub, tail, socket.clone(), env_pane, cwd, read_stdin) {
+        return res;
+    }
     match sub {
         "-h" | "--help" | "help" => Ok(CliCommand::Help),
         "status" => parse_status(tail, socket),
@@ -57,15 +64,25 @@ fn dispatch_subcommand(
     }
 }
 
+#[cfg(test)]
 pub fn parse_cli_args(
     raw: &[String],
     env_pane: Option<&str>,
     cwd: Option<&std::path::Path>,
 ) -> Result<CliCommand, String> {
+    parse_cli_with_stdin(raw, env_pane, cwd, &mut || Err("stdin unavailable in this context".to_owned()))
+}
+
+pub(crate) fn parse_cli_with_stdin(
+    raw: &[String],
+    env_pane: Option<&str>,
+    cwd: Option<&std::path::Path>,
+    read_stdin: &mut impl FnMut() -> Result<String, String>,
+) -> Result<CliCommand, String> {
     let (socket, rest) = peel_leading_socket(raw)?;
     let rest = if rest.first().map(String::as_str) == Some("ctl") { &rest[1..] } else { rest };
     match rest.first().map(String::as_str) {
-        Some(sub) => dispatch_subcommand(sub, &rest[1..], socket, env_pane, cwd),
+        Some(sub) => dispatch_subcommand(sub, &rest[1..], socket, env_pane, cwd, read_stdin),
         None => Ok(CliCommand::Help),
     }
 }
@@ -424,7 +441,7 @@ pub fn format_status_table(version: &str, pid: u32, active_tab: usize, panes: &[
 
 const CLI_HELP_HEADER: &str = "AkhTerm CLI control plane\nUsage:\n  akhterm                                 Launch AkhTerm GUI\n  akhterm --version | -V                  Print version information\n";
 const CLI_HELP_CTL: &str = "  akhterm [ctl] status [--json]           List tabs, panes, agents, and states\n  akhterm [ctl] focus <pane_id>           Focus tab, split pane, and raise window\n  akhterm [ctl] notify --state <state>    Push hook state (working|waiting|done|error)\n      [--pane <id>] [--title <t>] [--message <m>] [--desktop]\n";
-const CLI_HELP_MORE: &str = "  akhterm [ctl] send <pane_id> <text> [--enter]\n                                          Send text into a pane PTY\n  akhterm [ctl] open-doc <path> [--pane <id>]\n                                          Open Markdown preview alongside a pane\n  akhterm [ctl] hooks install [--agent claude|codex|all] [--dry-run]\n                                          Install official agent notification hooks\n";
+const CLI_HELP_MORE: &str = "  akhterm [ctl] send <pane_id> <text> [--enter]\n                                          Send text into a pane PTY\n  akhterm [ctl] open-doc <path> [--pane <id>]\n                                          Open Markdown preview alongside a pane\n  akhterm [ctl] new-tab | split | close | tail | broadcast | checkpoint | set-badge | preview\n                                          Programmable tab/pane, broadcast, checkpoint, badge, and image/stdin preview\n  akhterm [ctl] hooks install [--agent claude|codex|all] [--dry-run]\n                                          Install official agent notification hooks\n";
 
 pub fn format_cli_help() -> String {
     format!("{CLI_HELP_HEADER}{CLI_HELP_CTL}{CLI_HELP_MORE}")
