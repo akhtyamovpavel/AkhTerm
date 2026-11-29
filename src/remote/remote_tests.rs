@@ -63,6 +63,7 @@ fn dispatch_test_req(req: Req) -> Resp {
         Req::Send { pane_id, text, enter } => feed_test_pane(&pane_id, &text, enter),
         Req::Key { pane_id, key } => wire::send_pane_key(&pane_id, key).map_or_else(Resp::NotFound, |()| Resp::OkJson("{\"ok\":true}".into())),
         Req::Approve { .. } | Req::Focus { .. } => Resp::OkJson("{\"ok\":true}".into()),
+        Req::V2(v2) => crate::remote_api_v2::dispatch_v2_bridge(v2),
     }
 }
 

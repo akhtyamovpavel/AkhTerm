@@ -8,20 +8,31 @@ import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import org.akhterm.mobile.data.model.ApprovalAction
 import org.akhterm.mobile.data.model.ApproveResponse
+import org.akhterm.mobile.data.model.BroadcastRequest
+import org.akhterm.mobile.data.model.BroadcastResponse
+import org.akhterm.mobile.data.model.CheckpointsResponse
 import org.akhterm.mobile.data.model.ConnectionState
+import org.akhterm.mobile.data.model.DevicesListResponse
+import org.akhterm.mobile.data.model.DispatchRequest
+import org.akhterm.mobile.data.model.DispatchResponse
 import org.akhterm.mobile.data.model.FocusResponse
 import org.akhterm.mobile.data.model.HealthResponse
+import org.akhterm.mobile.data.model.HealthV2Response
 import org.akhterm.mobile.data.model.PairResponse
 import org.akhterm.mobile.data.model.PairedCredentials
+import org.akhterm.mobile.data.model.PaneDiffResponse
 import org.akhterm.mobile.data.model.PaneTailResponse
 import org.akhterm.mobile.data.model.RemoteJson
 import org.akhterm.mobile.data.model.RemoteStatusResponse
+import org.akhterm.mobile.data.model.RevokeDeviceResponse
 import org.akhterm.mobile.data.model.SendKeyResponse
 import org.akhterm.mobile.data.model.SendPromptResponse
 import org.akhterm.mobile.data.model.TuiKey
+import org.akhterm.mobile.data.model.UndoCheckpointResponse
 import org.akhterm.mobile.data.network.ApiException
 import org.akhterm.mobile.data.network.RemoteApiClient
 import org.akhterm.mobile.data.storage.SecureTokenStore
+import java.util.concurrent.ConcurrentHashMap
 
 class RemoteRepository(
     private val apiClient: RemoteApiClient,
@@ -29,6 +40,13 @@ class RemoteRepository(
 ) {
     private val _credentials = MutableStateFlow(tokenStore.load())
     val credentials: StateFlow<PairedCredentials?> = _credentials.asStateFlow()
+
+    private val _profiles = MutableStateFlow(tokenStore.loadProfiles())
+    val profiles: StateFlow<List<PairedCredentials>> = _profiles.asStateFlow()
+
+    @Volatile
+    private var lastGlobalEventId: Long? = null
+    private val lastPaneEventIds = ConcurrentHashMap<String, Long>()
 
     private val _connectionState = MutableStateFlow(ConnectionState.DISCONNECTED)
     val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
@@ -44,6 +62,8 @@ class RemoteRepository(
 
     suspend fun testHealth(baseUrl: String): Result<HealthResponse> = apiClient.health(baseUrl)
 
+    suspend fun testHealthV2(baseUrl: String): Result<HealthV2Response> = apiClient.healthV2(baseUrl)
+
     suspend fun pair(
         baseUrl: String,
         code: String,
@@ -56,9 +76,13 @@ class RemoteRepository(
                 deviceId = response.deviceId,
                 token = response.token,
                 hostName = response.hostName,
+                scope = response.scope,
             )
-            tokenStore.save(creds)
+            tokenStore.saveProfile(creds)
             _credentials.value = creds
+            _profiles.value = tokenStore.loadProfiles()
+            lastGlobalEventId = null
+            lastPaneEventIds.clear()
             _connectionState.value = ConnectionState.CONNECTING
             _lastError.value = null
             refreshStatus()
@@ -134,15 +158,103 @@ class RemoteRepository(
     fun clearLocalCredentials() {
         tokenStore.clear()
         _credentials.value = null
+        _profiles.value = emptyList()
         _status.value = null
         _connectionState.value = ConnectionState.DISCONNECTED
         _lastError.value = null
         _lastUpdatedMillis.value = null
+        lastGlobalEventId = null
+        lastPaneEventIds.clear()
+    }
+
+    fun switchProfile(deviceId: String): PairedCredentials? {
+        val next = tokenStore.selectProfile(deviceId) ?: return null
+        _credentials.value = next
+        _profiles.value = tokenStore.loadProfiles()
+        _status.value = null
+        lastGlobalEventId = null
+        lastPaneEventIds.clear()
+        _connectionState.value = ConnectionState.CONNECTING
+        return next
+    }
+
+    fun removeProfile(deviceId: String): PairedCredentials? {
+        val next = tokenStore.removeProfile(deviceId)
+        _credentials.value = next
+        _profiles.value = tokenStore.loadProfiles()
+        _status.value = null
+        lastGlobalEventId = null
+        lastPaneEventIds.clear()
+        _connectionState.value = if (next == null) ConnectionState.DISCONNECTED else ConnectionState.CONNECTING
+        return next
+    }
+
+    suspend fun listDevices(): Result<DevicesListResponse> {
+        val creds = _credentials.value ?: return Result.failure(IllegalStateException("Not paired"))
+        return apiClient.listDevices(creds)
+    }
+
+    suspend fun revokeDevice(deviceId: String): Result<RevokeDeviceResponse> {
+        val creds = _credentials.value ?: return Result.failure(IllegalStateException("Not paired"))
+        return apiClient.revokeDevice(creds, deviceId)
+    }
+
+    suspend fun dispatchTask(
+        agent: String,
+        prompt: String,
+        title: String = "",
+        worktree: Boolean = true,
+    ): Result<DispatchResponse> {
+        val creds = _credentials.value ?: return Result.failure(IllegalStateException("Not paired"))
+        return apiClient.dispatchTask(creds, DispatchRequest(agent = agent, prompt = prompt, title = title, worktree = worktree))
+    }
+
+    suspend fun broadcastPrompt(prompt: String, filterAgent: String? = null): Result<BroadcastResponse> {
+        val creds = _credentials.value ?: return Result.failure(IllegalStateException("Not paired"))
+        return apiClient.broadcastPrompt(creds, BroadcastRequest(prompt = prompt, agent = filterAgent))
+    }
+
+    suspend fun getPaneDiff(paneId: String): Result<PaneDiffResponse> {
+        val creds = _credentials.value ?: return Result.failure(IllegalStateException("Not paired"))
+        return apiClient.getPaneDiff(creds, paneId)
+    }
+
+    suspend fun getPaneCheckpoints(paneId: String): Result<CheckpointsResponse> {
+        val creds = _credentials.value ?: return Result.failure(IllegalStateException("Not paired"))
+        return apiClient.getPaneCheckpoints(creds, paneId)
+    }
+
+    suspend fun undoPaneCheckpoint(paneId: String): Result<UndoCheckpointResponse> {
+        val creds = _credentials.value ?: return Result.failure(IllegalStateException("Not paired"))
+        return apiClient.undoPaneCheckpoint(creds, paneId)
     }
 
     fun openGlobalEventStream(listener: EventSourceListener): EventSource? {
         val creds = _credentials.value ?: return null
-        return apiClient.openEventStream(creds, paneId = null, listener = listener)
+        val tracking = object : EventSourceListener() {
+            override fun onOpen(eventSource: EventSource, response: Response) {
+                listener.onOpen(eventSource, response)
+            }
+
+            override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
+                id?.toLongOrNull()?.let { lastGlobalEventId = it }
+                listener.onEvent(eventSource, id, type, data)
+            }
+
+            override fun onClosed(eventSource: EventSource) {
+                listener.onClosed(eventSource)
+            }
+
+            override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                listener.onFailure(eventSource, t, response)
+            }
+        }
+        return apiClient.openEventStream(
+            creds = creds,
+            paneId = null,
+            lastEventId = lastGlobalEventId,
+            listener = tracking,
+        )
     }
 
     fun openPaneTailStream(
@@ -155,6 +267,7 @@ class RemoteRepository(
         return apiClient.openEventStream(
             creds = creds,
             paneId = paneId,
+            lastEventId = lastPaneEventIds[paneId],
             listener = object : EventSourceListener() {
                 override fun onEvent(
                     eventSource: EventSource,
@@ -162,6 +275,7 @@ class RemoteRepository(
                     type: String?,
                     data: String,
                 ) {
+                    id?.toLongOrNull()?.let { lastPaneEventIds[paneId] = it }
                     when (type) {
                         "pane_tail" -> runCatching {
                             RemoteJson.decodeFromString(PaneTailResponse.serializer(), data)

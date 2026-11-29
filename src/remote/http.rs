@@ -97,6 +97,7 @@ pub enum RemoteBridgeRequest {
     Send { pane_id: String, text: String, enter: bool },
     Key { pane_id: String, key: RemoteKey },
     Focus { pane_id: String },
+    V2(crate::remote_api_v2::V2BridgeRequest),
 }
 
 #[derive(Clone, Debug)]
@@ -110,10 +111,10 @@ pub enum RemoteBridgeResponse {
 
 pub enum RouteOutcome {
     Response(HttpResponse),
-    SseSubscribe { device_id: String, pane_id: Option<String> },
+    SseSubscribe { device_id: String, pane_id: Option<String>, last_event_id: Option<u64> },
 }
 
-fn bad_req(msg: &str) -> HttpResponse {
+pub(crate) fn bad_req(msg: &str) -> HttpResponse {
     HttpResponse::error(400, "Bad Request", msg)
 }
 
@@ -232,10 +233,9 @@ where
     if !origin_matches_host(req) {
         return RouteOutcome::Response(HttpResponse::error(403, "Forbidden", "origin mismatch"));
     }
-    if req.method == "GET" && req.path == "/api/v1/health" {
-        return RouteOutcome::Response(health_response(version));
-    }
-    if req.method == "POST" && req.path == "/api/v1/pair" {
+    if req.method == "GET" && req.path == "/api/v1/health" { return RouteOutcome::Response(health_response(version)); }
+    if req.method == "GET" && req.path == "/api/v2/health" { return RouteOutcome::Response(crate::remote_api_v2::health_v2_response(version)); }
+    if req.method == "POST" && matches!(req.path.as_str(), "/api/v1/pair" | "/api/v2/pair") {
         return RouteOutcome::Response(handle_pair(req, auth, host_name, version));
     }
     route_authenticated(req, auth, on_unpair_device, dispatch)
@@ -263,19 +263,18 @@ fn handle_pair(req: &HttpRequest, auth: &mut RemoteAuthStore, host_name: &str, v
     let Some(code) = val.get("code").and_then(JsonVal::as_str) else { return bad_req("missing code") };
     let name = val.get("device_name").and_then(JsonVal::as_str).unwrap_or("Mobile Device");
     let platform = val.get("platform").and_then(JsonVal::as_str).unwrap_or("android");
-    match auth.complete_pairing(code, name, platform, Instant::now()) {
-        Ok((dev, token)) => pair_success_response(&dev.device_id, &token, host_name, version),
+    let scope = crate::remote_api_v2::parse_pair_scope(&val);
+    match auth.complete_pairing_scoped(code, name, platform, scope, Instant::now()) {
+        Ok((dev, tok)) => pair_success_response(&dev.device_id, dev.scope.as_str(), &tok, host_name, version),
         Err(err) => map_pair_err(err),
     }
 }
 
-fn pair_success_response(device_id: &str, token: &str, host_name: &str, version: &str) -> HttpResponse {
+fn pair_success_response(device_id: &str, scope: &str, token: &str, host_name: &str, version: &str) -> HttpResponse {
     let body = format_compact(&JsonVal::Object(vec![
-        ("device_id".into(), JsonVal::Str(device_id.to_owned())),
-        ("token".into(), JsonVal::Str(token.to_owned())),
-        ("host_name".into(), JsonVal::Str(host_name.to_owned())),
-        ("akhterm_version".into(), JsonVal::Str(version.to_owned())),
-        ("api_version".into(), JsonVal::Number(API_VERSION.to_string())),
+        ("device_id".into(), JsonVal::Str(device_id.to_owned())), ("scope".into(), JsonVal::Str(scope.to_owned())),
+        ("token".into(), JsonVal::Str(token.to_owned())), ("host_name".into(), JsonVal::Str(host_name.to_owned())),
+        ("akhterm_version".into(), JsonVal::Str(version.to_owned())), ("api_version".into(), JsonVal::Number(API_VERSION.to_string())),
     ]));
     let mut resp = HttpResponse::json(200, "OK", body);
     resp.extra_headers.push(format!("Set-Cookie: akhterm_remote={token}; HttpOnly; SameSite=Strict; Path=/"));
@@ -290,26 +289,22 @@ fn handle_unpair(auth: &mut RemoteAuthStore, raw_token: &str, device_id: &str, o
     resp
 }
 
-fn route_authenticated<F>(
-    req: &HttpRequest,
-    auth: &mut RemoteAuthStore,
-    on_unpair: impl FnOnce(&str),
-    dispatch: F,
-) -> RouteOutcome
+fn route_authenticated<F>(req: &HttpRequest, auth: &mut RemoteAuthStore, on_unpair: impl FnOnce(&str), dispatch: F) -> RouteOutcome
 where
     F: FnOnce(RemoteBridgeRequest) -> RemoteBridgeResponse,
 {
-    let Some(raw_token) = extract_token(req) else {
+    let Some((device_id, scope, raw_token)) = extract_token(req).and_then(|t| auth.verify_token_scoped(&t).map(|(id, sc)| (id, sc, t))) else {
         return RouteOutcome::Response(HttpResponse::error(401, "Unauthorized", "unauthorized"));
     };
-    let Some(device_id) = auth.verify_token(&raw_token) else {
-        return RouteOutcome::Response(HttpResponse::error(401, "Unauthorized", "unauthorized"));
-    };
-    if req.method == "GET" && req.path == "/api/v1/events" {
-        return RouteOutcome::SseSubscribe { device_id, pane_id: req.query_param("pane_id").map(str::to_owned) };
+    if let Err(resp) = crate::remote_api_v2::check_token_scope(scope, &req.method, &req.path) { return RouteOutcome::Response(resp); }
+    if req.method == "GET" && matches!(req.path.as_str(), "/api/v1/events" | "/api/v2/events") {
+        let last_event_id = crate::remote_api_v2::extract_last_event_id(req);
+        return RouteOutcome::SseSubscribe { device_id, pane_id: req.query_param("pane_id").map(str::to_owned), last_event_id };
     }
-    if req.method == "POST" && req.path == "/api/v1/unpair" {
-        return RouteOutcome::Response(handle_unpair(auth, &raw_token, &device_id, on_unpair));
+    if req.method == "POST" && req.path == "/api/v1/unpair" { return RouteOutcome::Response(handle_unpair(auth, &raw_token, &device_id, on_unpair)); }
+    if let Some((resp, revoked_id)) = crate::remote_api_v2::try_auth_v2_route(req, auth, &device_id) {
+        if let Some(id) = revoked_id { on_unpair(&id); }
+        return RouteOutcome::Response(resp);
     }
     RouteOutcome::Response(route_bridge_api(req, dispatch))
 }
@@ -329,22 +324,15 @@ where
 }
 
 fn parse_bridge_request(req: &HttpRequest) -> Result<RemoteBridgeRequest, HttpResponse> {
-    if req.method == "GET" && req.path == "/api/v1/status" {
-        return Ok(RemoteBridgeRequest::Status);
-    }
-    let Some(rest) = req.path.strip_prefix("/api/v1/panes/") else {
-        return Err(HttpResponse::error(404, "Not Found", "unknown route"));
-    };
-    let Some((pane_id, action)) = rest.split_once('/') else {
-        return Err(HttpResponse::error(404, "Not Found", "unknown pane route"));
-    };
-    if pane_id.is_empty() || !pane_id.chars().all(|c| c.is_ascii_digit()) {
-        return Err(bad_req("invalid pane_id"));
-    }
+    if let Some(res) = crate::remote_api_v2::parse_v2_bridge_request(req) { return res; }
+    if req.method == "GET" && req.path == "/api/v1/status" { return Ok(RemoteBridgeRequest::Status); }
+    let Some(rest) = req.path.strip_prefix("/api/v1/panes/") else { return Err(HttpResponse::error(404, "Not Found", "unknown route")); };
+    let Some((pane_id, action)) = rest.split_once('/') else { return Err(HttpResponse::error(404, "Not Found", "unknown pane route")); };
+    if pane_id.is_empty() || !pane_id.chars().all(|c| c.is_ascii_digit()) { return Err(bad_req("invalid pane_id")); }
     parse_pane_action(req, pane_id.to_owned(), action)
 }
 
-fn parse_json_body(req: &HttpRequest) -> Result<JsonVal, HttpResponse> {
+pub(crate) fn parse_json_body(req: &HttpRequest) -> Result<JsonVal, HttpResponse> {
     let s = std::str::from_utf8(&req.body).map_err(|_| bad_req("invalid utf-8"))?;
     parse_json(s).map_err(|_| bad_req("invalid json"))
 }

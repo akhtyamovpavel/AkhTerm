@@ -1,14 +1,12 @@
 package org.akhterm.mobile.ui.screens
 
-import android.app.Activity
 import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,10 +31,13 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.VerticalAlignBottom
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -51,6 +52,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -81,6 +83,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.akhterm.mobile.R
 import org.akhterm.mobile.data.model.ApprovalAction
+import org.akhterm.mobile.data.model.PaneDiffResponse
 import org.akhterm.mobile.data.model.PaneState
 import org.akhterm.mobile.data.model.PaneTailResponse
 import org.akhterm.mobile.data.model.TuiKey
@@ -90,7 +93,7 @@ import org.akhterm.mobile.ui.components.AgentBadge
 import org.akhterm.mobile.ui.components.PaneStateBadge
 import org.akhterm.mobile.ui.theme.LocalAkhTermColors
 import org.akhterm.mobile.ui.theme.TerminalMonoStyle
-import java.util.Locale
+import org.akhterm.mobile.ui.voice.VoicePromptController
 
 private data class KeyBarItem(
     val labelRes: Int? = null,
@@ -130,6 +133,7 @@ fun PaneDetailScreen(
     }
 
     var tail by remember(paneId) { mutableStateOf<PaneTailResponse?>(null) }
+    var diffDialog by remember(paneId) { mutableStateOf<PaneDiffResponse?>(null) }
     var sseFailed by remember(paneId) { mutableStateOf(false) }
     var paneMissing by remember(paneId) { mutableStateOf(false) }
     var autoScroll by rememberSaveable { mutableStateOf(true) }
@@ -143,13 +147,8 @@ fun PaneDetailScreen(
     val speechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            val spoken = matches?.firstOrNull()?.trim().orEmpty()
-            if (spoken.isNotEmpty()) {
-                promptText = if (promptText.isBlank()) spoken else "$promptText $spoken"
-            }
-        }
+        val spoken = VoicePromptController.extractSpokenText(result.resultCode, result.data)
+        promptText = VoicePromptController.appendSpokenPrompt(promptText, spoken)
     }
 
     suspend fun fetchTailOnce() {
@@ -309,6 +308,45 @@ fun PaneDetailScreen(
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = stringResource(R.string.inbox_refresh),
+                            tint = colors.textSecondary,
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                repository.getPaneDiff(paneId)
+                                    .onSuccess { diffDialog = it }
+                                    .onFailure { err ->
+                                        err.message?.let { snackbarHostState.showSnackbar(it) }
+                                    }
+                            }
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Code,
+                            contentDescription = stringResource(R.string.pane_diff),
+                            tint = colors.textSecondary,
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                repository.undoPaneCheckpoint(paneId)
+                                    .onSuccess { res ->
+                                        snackbarHostState.showSnackbar(
+                                            context.getString(R.string.pane_undo_cp_ok, res.shortSha),
+                                        )
+                                        fetchTailOnce()
+                                    }
+                                    .onFailure { err ->
+                                        err.message?.let { snackbarHostState.showSnackbar(it) }
+                                    }
+                            }
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Undo,
+                            contentDescription = stringResource(R.string.pane_undo_cp),
                             tint = colors.textSecondary,
                         )
                     }
@@ -529,14 +567,7 @@ fun PaneDetailScreen(
 
                 IconButton(
                     onClick = {
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(
-                                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
-                            )
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, voicePromptText)
-                        }
+                        val intent = VoicePromptController.buildSpeechIntent(voicePromptText)
                         try {
                             speechLauncher.launch(intent)
                         } catch (_: ActivityNotFoundException) {
@@ -577,5 +608,36 @@ fun PaneDetailScreen(
                 }
             }
         }
+    }
+
+    diffDialog?.let { diff ->
+        AlertDialog(
+            onDismissRequest = { diffDialog = null },
+            title = { Text(stringResource(R.string.pane_diff_title, diff.branch.ifBlank { diff.paneId })) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    if (diff.truncated) {
+                        Text(
+                            text = stringResource(R.string.pane_truncated),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.waiting,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
+                    SelectionContainer {
+                        Text(
+                            text = diff.diff.ifBlank { stringResource(R.string.pane_diff_empty) },
+                            style = TerminalMonoStyle,
+                            color = colors.textPrimary,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { diffDialog = null }) {
+                    Text(stringResource(R.string.pane_close))
+                }
+            },
+        )
     }
 }

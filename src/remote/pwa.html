@@ -124,11 +124,75 @@ function renderInbox(){
         +'</div>';
     }
   }
-  $('inboxView').innerHTML=html||'<div class="card meta">No active panes</div>';
+  const controlsBar='<div class="card">'
+    +'<div class="row" style="gap:6px;flex-wrap:wrap">'
+    +'<input id="bcastInput" placeholder="Broadcast or Dispatch prompt..." style="flex:1;min-width:160px">'
+    +'<button onclick="sendBroadcast()">Broadcast</button>'
+    +'<button class="primary" onclick="sendDispatch()">Dispatch</button>'
+    +'</div><div id="v2ActionMsg" class="meta" style="margin-top:6px"></div></div>';
+  $('inboxView').innerHTML=controlsBar+(html||'<div class="card meta">No active panes</div>');
+}
+let lastEventId=0,hostsKey='akhterm_hosts_v2';
+function loadHosts(){try{return JSON.parse(localStorage.getItem(hostsKey)||'[]');}catch(_){return [];}}
+function saveHostProfile(h){
+  const list=loadHosts().filter(x=>x.baseUrl!==h.baseUrl);
+  list.unshift(h);localStorage.setItem(hostsKey,JSON.stringify(list.slice(0,8)));renderHostSwitcher();
+}
+function renderHostSwitcher(){
+  let sel=$('hostSwitcher');const hdr=document.querySelector('header');if(!hdr)return;
+  if(!sel){
+    sel=document.createElement('select');sel.id='hostSwitcher';
+    sel.style.cssText='max-width:170px;margin-left:8px';
+    sel.onchange=()=>{const v=sel.value;if(v&&v!==location.origin)location.href=v;};
+    hdr.appendChild(sel);
+  }
+  const hosts=loadHosts();
+  sel.innerHTML='<option value="'+esc(location.origin)+'">'+esc(location.host||'Local')+'</option>'
+    +hosts.filter(h=>h.baseUrl!==location.origin).map(h=>'<option value="'+esc(h.baseUrl)+'">'+esc(h.hostName||h.baseUrl)+'</option>').join('');
+}
+function ensurePaneV2Controls(){
+  if($('paneDiffBtn'))return;
+  const bar=$('approvalBar')?.parentNode;if(!bar)return;
+  const v2=document.createElement('div');v2.className='row';v2.style.cssText='margin-top:8px;gap:6px';
+  v2.innerHTML='<button id="paneDiffBtn" onclick="loadPaneDiff()">Diff</button>'
+    +'<button id="paneUndoCpBtn" onclick="undoPaneCp()">Undo CP</button>'
+    +'<span id="paneCpMsg" class="meta"></span>';
+  bar.appendChild(v2);
+  const pre=document.createElement('pre');pre.id='paneDiffPre';pre.className='hide';
+  pre.style.cssText='max-height:180px;overflow:auto;margin-top:8px;padding:8px;border:1px solid #3f3f46;border-radius:8px;font-size:12px';
+  bar.appendChild(pre);
+  const inp=$('promptInput'),sr=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(inp&&inp.parentNode&&sr){
+    const mic=document.createElement('button');mic.id='voiceBtn';mic.type='button';mic.textContent='Mic';
+    mic.onclick=()=>{const r=new sr();r.onresult=e=>{const t=e.results?.[0]?.[0]?.transcript||'';if(t)inp.value=(inp.value?inp.value+' ':'')+t;};r.start();};
+    inp.parentNode.insertBefore(mic,inp.nextSibling);
+  }
+}
+async function sendBroadcast(){
+  const inp=$('bcastInput'),prompt=inp?.value?.trim();if(!prompt)return;
+  try{const r=await api('/api/v2/broadcast',{prompt});$('v2ActionMsg').textContent='Broadcasted to '+r.delivered_count+' pane(s)';inp.value='';}
+  catch(e){$('v2ActionMsg').textContent=String(e.message||e);}
+}
+async function sendDispatch(){
+  const inp=$('bcastInput'),prompt=inp?.value?.trim();if(!prompt)return;
+  try{const r=await api('/api/v2/dispatch',{agent:'claude',prompt,worktree:true});$('v2ActionMsg').textContent='Dispatched '+r.slug;inp.value='';}
+  catch(e){$('v2ActionMsg').textContent=String(e.message||e);}
+}
+async function loadPaneDiff(){
+  if(!activePaneId)return;const pre=$('paneDiffPre');if(!pre)return;
+  if(!pre.classList.contains('hide')){pre.classList.add('hide');return;}
+  try{const d=await api('/api/v2/panes/'+encodeURIComponent(activePaneId)+'/diff');pre.textContent=d.diff||'Working tree is clean';pre.classList.remove('hide');}
+  catch(e){$('paneCpMsg').textContent=String(e.message||e);}
+}
+async function undoPaneCp(){
+  if(!activePaneId)return;
+  try{const r=await api('/api/v2/panes/'+encodeURIComponent(activePaneId)+'/checkpoints/undo',{});$('paneCpMsg').textContent='Restored '+r.short_sha;}
+  catch(e){$('paneCpMsg').textContent=String(e.message||e);}
 }
 function esc(s){return String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 async function openPane(id){
   activePaneId=id;startStream();renderPaneHeader();
+  if($('paneDiffPre'))$('paneDiffPre').classList.add('hide');
   try{const t=await api('/api/v1/panes/'+encodeURIComponent(id)+'/tail?lines=120');renderTail(t);}catch(_){}
 }
 function closePane(){activePaneId=null;startStream();}
@@ -153,9 +217,28 @@ async function sendPrompt(){
 }
 async function unpair(){try{await api('/api/v1/unpair',{});}catch(_){}showPair('Disconnected.');}
 (async function boot(){
+  renderHostSwitcher();ensurePaneV2Controls();
+  const origStart=startStream;
+  startStream=function(){
+    if(es)es.close();
+    const qs=[];if(activePaneId)qs.push('pane_id='+encodeURIComponent(activePaneId));
+    if(lastEventId>0)qs.push('last_event_id='+encodeURIComponent(String(lastEventId)));
+    const url='/api/v2/events'+(qs.length?'?'+qs.join('&'):'');
+    if(activePaneId){$('paneView').classList.remove('hide');$('inboxView').classList.add('hide');$('backBtn').classList.remove('hide');}
+    else{$('inboxView').classList.remove('hide');$('paneView').classList.add('hide');$('backBtn').classList.add('hide');}
+    es=new EventSource(url);
+    const track=e=>{if(e.lastEventId){const n=Number(e.lastEventId);if(Number.isFinite(n)&&n>0)lastEventId=n;}};
+    es.addEventListener('snapshot',e=>{track(e);statusData=JSON.parse(e.data);renderInbox();renderPaneHeader();});
+    es.addEventListener('pane_tail',e=>{track(e);renderTail(JSON.parse(e.data));});
+    es.addEventListener('alert',e=>{track(e);const a=JSON.parse(e.data);if(a.should_notify&&Notification.permission==='granted')new Notification(a.title,{body:a.body});});
+  };
   const pair=new URLSearchParams(location.search).get('pair');
   if(pair){$('pairView').classList.remove('hide');$('codeInput').value=pair;await doPair(pair);return;}
-  try{statusData=await api('/api/v1/status');startStream();renderInbox();}catch(_){showPair();}
+  try{
+    statusData=await api('/api/v2/status');
+    saveHostProfile({baseUrl:location.origin,hostName:statusData.host_name||location.host});
+    startStream();renderInbox();
+  }catch(_){showPair();}
 })();
 </script>
 </body>
