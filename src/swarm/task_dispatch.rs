@@ -571,6 +571,9 @@ fn launch_single_fanout_tab(
     delivery_prompt: &str,
 ) -> Result<String, String> {
     let (wt_path, branch) = create_task_worktree(repo_root, &launch.agent_slug, &launch.branch_name_slug())?;
+    if let Err(err) = crate::worktree_setup::run_worktree_setup(repo_root, &wt_path, &branch) {
+        app_state::set_footer_message(&format!("⚠ {err}"));
+    }
     let wt_str = wt_path.to_string_lossy().into_owned();
     let sid = session_ops::open_local_tab(profile.to_owned(), &wt_str);
     let vte = app_state::with_app(|app| {

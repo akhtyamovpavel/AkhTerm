@@ -1141,10 +1141,12 @@ fn pop_session_by_id(app: &mut AppState, sid: usize) -> Option<(TermSession, tab
 pub(crate) fn close_session(sid: usize) {
     let removed = app_state::with_app_mut(|app| pop_session_by_id(app, sid)).flatten();
     if let Some((s, pin_pop)) = removed {
+        let closed_cwd = (s.remote().is_none()).then(|| s.active_local_cwd()).flatten();
         pin_pop.detach();
         context_menu::dismiss_rename_popover();
         teardown_session(s);
         select_session(app_state::active_session_id());
+        crate::worktree_setup::maybe_prompt_prune_after_close(closed_cwd);
     }
 }
 

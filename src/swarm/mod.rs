@@ -1,4 +1,5 @@
 pub mod agent_handoff;
+pub mod conflict_radar;
 pub mod git_checkpoints;
 pub mod git_review;
 pub mod git_status;
@@ -7,4 +8,5 @@ pub mod handoff;
 pub mod swarm_view;
 pub mod task_dispatch;
 pub mod worktree_mgr;
+pub mod worktree_setup;
 pub mod worktree_ui;

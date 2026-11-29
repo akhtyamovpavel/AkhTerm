@@ -60,6 +60,7 @@ extern "C" {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SwarmCardSpec {
     pub sid: usize,
+    pub pane_id: u64,
     pub vte: *mut GtkWidget,
     pub agent: String,
     pub repo_name: String,
@@ -72,6 +73,7 @@ pub struct SwarmCardSpec {
     pub activity_line: Option<String>,
     pub preview_lines: Vec<String>,
     pub approval_line: Option<String>,
+    pub conflict_summary: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +111,18 @@ pub fn is_swarm_shortcut(keyval: u32, state: u32, hardware_keycode: u16) -> bool
     let mods_ok = (state & ctrl_shift) == ctrl_shift && (state & GDK_MOD1_MASK) == 0;
     let is_s_key = matches!(keyval, 0x053 | 0x073 | 0x6d9 | 0x6f9) || hardware_keycode == 39;
     mods_ok && is_s_key
+}
+
+pub fn format_swarm_badge_with_conflicts(total: usize, approvals: usize, conflicts: usize, locale: UiLocale) -> String {
+    if conflicts == 0 {
+        return format_swarm_badge(total, approvals, locale);
+    }
+    let prefix = if locale == UiLocale::Ru { "Рой" } else { "Swarm" };
+    if approvals > 0 {
+        format!("{prefix} · {total} (!{approvals} ⚠{conflicts})")
+    } else {
+        format!("{prefix} · {total} (⚠{conflicts})")
+    }
 }
 
 pub fn format_swarm_badge(total: usize, approvals: usize, locale: UiLocale) -> String {
@@ -213,11 +227,12 @@ fn build_card_spec(session: &TermSession, vte: *mut GtkWidget, now: Instant) -> 
         .then(|| reg_pane.and_then(|p| p.approval_snippet.clone()).or_else(|| extract_approval_line(&visible)))
         .flatten();
     SwarmCardSpec {
-        sid: session.id, vte, agent, repo_name, branch_badge, is_worktree, state, elapsed_secs,
+        sid: session.id, pane_id: reg_pane.map_or(0, |p| p.id.raw()), vte, agent, repo_name, branch_badge, is_worktree, state, elapsed_secs,
         context_badge: snap.compact_context_badge(), cost_usd: snap.has_data().then_some(snap.cost_usd).flatten(),
         activity_line: snap.activity.card_summary_line(crate::i18n::current_locale()),
         preview_lines: extract_preview_lines(&visible, 3),
         approval_line,
+        conflict_summary: None,
     }
 }
 
@@ -265,12 +280,16 @@ pub fn build_app_swarm_callbacks() -> SwarmCallbacks {
 }
 
 fn open_app_swarm_view() {
+    let (locale, home) = (crate::i18n::current_locale(), crate::paths::home_dir());
     let snap = with_app(|app| {
-        let cards = collect_swarm_cards_from_sessions(&app.sessions, Instant::now());
-        (app.stack, app.swarm_view.clone(), cards)
+        let git_map = app.git_scheduler.snapshot();
+        let (cards, report) = crate::conflict_radar::collect_cards_with_conflicts(
+            &app.sessions, &git_map, &home, Instant::now(), locale,
+        );
+        (app.stack, app.swarm_view.clone(), cards, report)
     });
-    if let Some((stack, view, cards)) = snap.filter(|(s, _, _)| !s.is_null()) {
-        view.update_cards(&cards, crate::i18n::current_locale());
+    if let Some((stack, view, cards, report)) = snap.filter(|(s, _, _, _)| !s.is_null()) {
+        view.update_cards_with_conflicts(&cards, &report, locale);
         unsafe { gtk_stack_set_visible_child_name(stack, SWARM_STACK_CSTR.as_ptr()) };
     }
 }
@@ -472,10 +491,22 @@ impl SwarmView {
         true
     }
 
+    #[cfg(test)]
     pub fn update_cards(&self, specs: &[SwarmCardSpec], locale: UiLocale) {
+        let empty = crate::conflict_radar::ConflictReport::default();
+        self.update_cards_with_conflicts(specs, &empty, locale);
+    }
+
+    pub fn update_cards_with_conflicts(
+        &self,
+        specs: &[SwarmCardSpec],
+        report: &crate::conflict_radar::ConflictReport,
+        locale: UiLocale,
+    ) {
         let mut inner = self.inner.borrow_mut();
         clear_swarm_cards(&mut inner);
-        update_header_labels(&inner, specs, locale);
+        update_header_labels(&inner, specs, report.total_count(), locale);
+        append_conflict_banner_card(&mut inner, report, locale);
         if specs.is_empty() {
             append_empty_label(inner.cards_box, locale, &mut inner.cards);
             return;
@@ -568,17 +599,33 @@ impl SwarmPopover {
         }
     }
 
+    #[cfg(test)]
     pub fn update_cards(&self, specs: &[SwarmCardSpec], locale: UiLocale) {
+        let empty = crate::conflict_radar::ConflictReport::default();
+        self.update_cards_with_conflicts(specs, &empty, locale);
+    }
+
+    pub fn update_cards_with_conflicts(
+        &self,
+        specs: &[SwarmCardSpec],
+        report: &crate::conflict_radar::ConflictReport,
+        locale: UiLocale,
+    ) {
         let mut inner = self.inner.borrow_mut();
         clear_popover_rows(&mut inner);
         unsafe {
             gtk_button_set_label(inner.open_board_btn.cast(), BTN_OPEN_DASHBOARD.for_locale(locale).as_ptr());
             gtk_button_set_label(inner.open_dispatch_btn.cast(), BTN_NEW_TASK.for_locale(locale).as_ptr());
         }
+        if let Some(banner) = crate::conflict_radar::build_conflict_banner_widget(report, locale) {
+            unsafe { gtk_box_pack_start(inner.list_box.cast(), banner, 0, 0, 2) };
+            inner.row_widgets.push(banner);
+        }
         if specs.is_empty() {
             let lbl = make_label(EMPTY_SWARM_TEXT.for_locale(locale), 0.0);
             unsafe { gtk_box_pack_start(inner.list_box.cast(), lbl, 0, 0, 0) };
             inner.row_widgets.push(lbl);
+            unsafe { gtk_widget_show_all(inner.list_box) };
             return;
         }
         for spec in specs.iter().take(6) {
@@ -597,12 +644,23 @@ impl SwarmPopover {
         self.inner.borrow().approve_btns.clone()
     }
 
+    #[cfg(test)]
     pub fn sync_topbar_button(button: *mut GtkWidget, specs: &[SwarmCardSpec], locale: UiLocale) {
+        Self::sync_topbar_button_with_conflicts(button, specs, 0, locale);
+    }
+
+    pub fn sync_topbar_button_with_conflicts(
+        button: *mut GtkWidget,
+        specs: &[SwarmCardSpec],
+        conflicts: usize,
+        locale: UiLocale,
+    ) {
         if button.is_null() {
             return;
         }
         let approvals = specs.iter().filter(|s| s.state == WorkState::NeedsApproval).count();
-        let label = format_swarm_badge(specs.len(), approvals, locale);
+        let label = format_swarm_badge_with_conflicts(specs.len(), approvals, conflicts, locale);
+        if conflicts > 0 { add_class(button, "btn-conflict"); } else { remove_class(button, "btn-conflict"); }
         if let Ok(c_label) = CString::new(label) {
             unsafe { gtk_button_set_label(button.cast(), c_label.as_ptr()) };
         }
@@ -690,11 +748,38 @@ fn clear_swarm_cards(inner: &mut SwarmViewInner) {
     }
 }
 
-fn update_header_labels(inner: &SwarmViewInner, specs: &[SwarmCardSpec], locale: UiLocale) {
+fn update_header_labels(inner: &SwarmViewInner, specs: &[SwarmCardSpec], conflicts: usize, locale: UiLocale) {
     set_label_text(inner.title_lbl, TITLE_SWARM.for_locale(locale).to_str().unwrap_or(""));
     let approvals = specs.iter().filter(|s| s.state == WorkState::NeedsApproval).count();
-    let text = format_swarm_badge(specs.len(), approvals, locale);
+    let text = format_swarm_badge_with_conflicts(specs.len(), approvals, conflicts, locale);
     set_label_text(inner.summary_lbl, &text);
+}
+
+fn push_display_only_card(cards: &mut Vec<SwarmCardWidgets>, root: *mut GtkWidget) {
+    #[cfg(test)]
+    cards.push(SwarmCardWidgets {
+        root, check: ptr::null_mut(), approve_btn: None,
+        focus_btn: ptr::null_mut(), sid: 0, vte: ptr::null_mut(), state: WorkState::Idle,
+    });
+    #[cfg(not(test))]
+    cards.push(SwarmCardWidgets {
+        root, check: ptr::null_mut(), sid: 0, vte: ptr::null_mut(), state: WorkState::Idle,
+    });
+}
+
+fn append_conflict_banner_card(
+    inner: &mut SwarmViewInner,
+    report: &crate::conflict_radar::ConflictReport,
+    locale: UiLocale,
+) {
+    let Some(banner) = crate::conflict_radar::build_conflict_banner_widget(report, locale) else {
+        return;
+    };
+    unsafe {
+        gtk_box_pack_start(inner.cards_box.cast(), banner, 0, 0, 0);
+        gtk_widget_show_all(inner.cards_box);
+    }
+    push_display_only_card(&mut inner.cards, banner);
 }
 
 fn append_empty_label(cards_box: *mut GtkWidget, locale: UiLocale, cards: &mut Vec<SwarmCardWidgets>) {
@@ -703,15 +788,16 @@ fn append_empty_label(cards_box: *mut GtkWidget, locale: UiLocale, cards: &mut V
         gtk_box_pack_start(cards_box.cast(), lbl, 0, 0, 8);
         gtk_widget_show_all(cards_box);
     }
-    #[cfg(test)]
-    cards.push(SwarmCardWidgets {
-        root: lbl, check: ptr::null_mut(), approve_btn: None,
-        focus_btn: ptr::null_mut(), sid: 0, vte: ptr::null_mut(), state: WorkState::Idle,
-    });
-    #[cfg(not(test))]
-    cards.push(SwarmCardWidgets {
-        root: lbl, check: ptr::null_mut(), sid: 0, vte: ptr::null_mut(), state: WorkState::Idle,
-    });
+    push_display_only_card(cards, lbl);
+}
+
+fn append_card_conflict(card: *mut GtkWidget, spec: &SwarmCardSpec) {
+    let Some(ref warning) = spec.conflict_summary else {
+        return;
+    };
+    let lbl = make_text_label(warning, 0.0);
+    add_class(lbl, "conflict-badge");
+    unsafe { gtk_box_pack_start(card.cast(), lbl, 0, 0, 0) };
 }
 
 fn build_card_row(spec: &SwarmCardSpec, cb: &SwarmCallbacks, locale: UiLocale) -> SwarmCardWidgets {
@@ -721,6 +807,7 @@ fn build_card_row(spec: &SwarmCardSpec, cb: &SwarmCallbacks, locale: UiLocale) -
     set_widget_margins(card, 10);
     let (check, focus_btn) = build_card_top_bar(card, spec, cb, locale);
     append_card_meta_line(card, spec, locale);
+    append_card_conflict(card, spec);
     append_card_activity(card, spec);
     append_card_preview(card, spec);
     let approve_btn = maybe_append_approval_bar(card, spec, cb, locale);
@@ -947,11 +1034,11 @@ fn wire_focus_click(
 
 fn card_stub_for_filter(card: &SwarmCardWidgets) -> SwarmCardSpec {
     SwarmCardSpec {
-        sid: card.sid, vte: card.vte, agent: String::new(), repo_name: String::new(),
+        sid: card.sid, pane_id: 0, vte: card.vte, agent: String::new(), repo_name: String::new(),
         branch_badge: String::new(), is_worktree: false, state: card.state,
         elapsed_secs: None, context_badge: None, cost_usd: None,
         activity_line: None,
-        preview_lines: Vec::new(), approval_line: None,
+        preview_lines: Vec::new(), approval_line: None, conflict_summary: None,
     }
 }
 
@@ -1054,6 +1141,7 @@ mod tests {
     fn sample_card(sid: usize, agent: &str, state: WorkState, approval: Option<&str>) -> SwarmCardSpec {
         SwarmCardSpec {
             sid,
+            pane_id: sid as u64,
             vte: (sid * 100) as *mut GtkWidget,
             agent: agent.to_owned(),
             repo_name: "akhterm-rs".to_owned(),
@@ -1066,6 +1154,7 @@ mod tests {
             activity_line: None,
             preview_lines: vec!["Running tests".to_owned(), "All green".to_owned()],
             approval_line: approval.map(str::to_owned),
+            conflict_summary: None,
         }
     }
 
