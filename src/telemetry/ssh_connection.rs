@@ -153,6 +153,16 @@ impl SshRoute {
         let stdin = if with_stdin { Stdio::piped() } else { Stdio::null() };
         self.spawn_transfer(script, stdin, Stdio::piped(), Stdio::piped())
     }
+
+    pub(crate) fn rsync_spec(&self) -> Option<(String, String)> {
+        let host = self.args.last()?.clone();
+        let dash_pos = self.args.iter().rposition(|a| a == "--").unwrap_or(self.args.len().saturating_sub(1));
+        let mut parts = vec!["ssh".to_owned()];
+        for opt in SSH_BASE_OPTIONS { parts.push((*opt).to_owned()); }
+        for opt in self.mux_args() { parts.push(proc_radar::shell_quote(&opt)); }
+        for opt in &self.args[..dash_pos] { parts.push(proc_radar::shell_quote(opt)); }
+        Some((parts.join(" "), host))
+    }
 }
 
 // Keep routing and credentials from the interactive command. Unknown options

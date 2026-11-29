@@ -547,6 +547,17 @@ scrollbar slider:active {
     background-color: @scroll_thumb_hover;
 }
 
+scrollbar.overlay-indicator,
+scrollbar.overlay-indicator contents,
+scrollbar.overlay-indicator trough {
+    background-color: transparent;
+}
+
+scrollbar.overlay-indicator:not(.hovering) slider {
+    min-width: 5px;
+    min-height: 28px;
+}
+
 checkbutton,
 checkbutton.text-button {
     background-image: none;

@@ -140,6 +140,9 @@ fn handle_alt_arrow_focus(keyval: c_uint, state: c_uint) -> bool {
 }
 
 fn dispatch_global_key(keyval: c_uint, state: c_uint, keycode: u16) -> c_int {
+    if crate::custom_prefs::try_dispatch_custom(keyval, state) {
+        return 1;
+    }
     if keyval == 0xffc8 {
         topbar::toggle_window_square();
         return 1;

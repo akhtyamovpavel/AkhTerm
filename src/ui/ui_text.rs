@@ -1033,6 +1033,14 @@ pub mod i18n_text {
         c"Insert path into active terminal",
     );
     pub const FILES_OPEN_TIP: UiText = UiText::new(c"Открыть файл или папку", c"Open file or folder");
+    pub const FILES_NEW_FOLDER_TIP: UiText = UiText::new(c"Создать новую папку", c"Create new folder");
+    pub const FILES_RENAME_TIP: UiText = UiText::new(c"Переименовать файл или папку", c"Rename file or folder");
+    pub const FILES_DELETE_TIP: UiText = UiText::new(c"Удалить файл или папку", c"Delete file or folder");
+    pub const FILES_NEW_FOLDER_TITLE: UiText = UiText::new(c"Новая папка", c"New Folder");
+    pub const FILES_RENAME_TITLE: UiText = UiText::new(c"Переименовать", c"Rename");
+    pub const FILES_DELETE_TITLE: UiText = UiText::new(c"Удалить выбранное?", c"Delete selected item?");
+    pub const FILES_CANCEL_BTN: UiText = UiText::new(c"Отмена", c"Cancel");
+    pub const FILES_CONFIRM_BTN: UiText = UiText::new(c"Готово", c"OK");
     pub const FILES_EMPTY: UiText = UiText::new(c"Каталог пуст", c"Directory is empty");
     pub const FILES_LOADING: UiText = UiText::new(
         c"Загрузка списка файлов…",
@@ -1164,7 +1172,11 @@ mod tests {
             i18n_text::FILES_REFRESH_TIP, i18n_text::FILES_HIDDEN_TIP,
             i18n_text::FILES_UPLOAD_BTN, i18n_text::FILES_UPLOAD_TIP,
             i18n_text::FILES_DOWNLOAD_TIP, i18n_text::FILES_INSERT_TIP,
-            i18n_text::FILES_OPEN_TIP, i18n_text::FILES_EMPTY, i18n_text::FILES_LOADING,
+            i18n_text::FILES_OPEN_TIP, i18n_text::FILES_NEW_FOLDER_TIP,
+            i18n_text::FILES_RENAME_TIP, i18n_text::FILES_DELETE_TIP,
+            i18n_text::FILES_NEW_FOLDER_TITLE, i18n_text::FILES_RENAME_TITLE,
+            i18n_text::FILES_DELETE_TITLE, i18n_text::FILES_CANCEL_BTN,
+            i18n_text::FILES_CONFIRM_BTN, i18n_text::FILES_EMPTY, i18n_text::FILES_LOADING,
             i18n_text::FILES_DROP_HINT, i18n_text::CTX_DOWNLOAD_SSH,
             i18n_text::PALETTE_FILES_TITLE, i18n_text::PALETTE_FILES_DETAIL,
         ] {

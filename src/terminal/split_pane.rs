@@ -449,6 +449,7 @@ pub fn wrap_vte_scroll(vte: *mut GtkWidget) -> *mut GtkWidget {
     unsafe {
         let scroll = gtk_scrolled_window_new(ptr::null_mut(), ptr::null_mut());
         gtk_scrolled_window_set_policy(scroll, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        enable_overlay_scrolling(scroll);
         gtk_container_add(scroll, vte);
         scroll
     }

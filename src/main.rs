@@ -22,6 +22,8 @@ pub(crate) mod cast_recorder;
 pub(crate) mod osc_ext;
 #[path = "terminal/paste_guard.rs"]
 pub(crate) mod paste_guard;
+#[path = "terminal/scrollback_restore.rs"]
+pub(crate) mod scrollback_restore;
 #[path = "terminal/snippets.rs"]
 pub(crate) mod snippets;
 #[path = "terminal/sync_input.rs"]
@@ -30,6 +32,12 @@ pub(crate) mod sync_input;
 pub(crate) mod pr_ci;
 #[path = "swarm/pr_ci_ui.rs"]
 pub(crate) mod pr_ci_ui;
+#[path = "sys/color_presets.rs"]
+pub(crate) mod color_presets;
+#[path = "sys/custom_actions.rs"]
+pub(crate) mod custom_actions;
+#[path = "sys/custom_prefs.rs"]
+pub(crate) mod custom_prefs;
 #[path = "sys/secret_redact.rs"]
 pub(crate) mod secret_redact;
 #[path = "terminal/shell_integration.rs"]
@@ -423,6 +431,10 @@ fn run_app() {
     ssh_mux::set_hosts(&config.ssh_mux_hosts);
     pr_ci::apply_global_pref(config.pr_ci_enabled);
     budget_guard::sync_global_config(&config.guard);
+    files::rsync::set_rsync_enabled(config.custom.files_rsync);
+    scrollback_restore::set_enabled(config.custom.scrollback_restore);
+    custom_prefs::sync_global_keymaps(&config.custom.keymaps);
+    custom_prefs::sync_global_color_scheme(&config.custom.color_scheme);
     let initial_theme = theme_mode::load_initial_theme(config.theme);
     init_gtk_theme(initial_theme);
     assemble_and_install(config, initial_theme);

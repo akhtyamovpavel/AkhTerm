@@ -180,6 +180,11 @@ fn upload_one_local(route: &SshRoute, src: &Path, dest_dir: &str, exact: Option<
 
 /// Uploads local files and directories to `dest_dir` (or `/tmp/akhterm_*` when `to_tmp` is true).
 pub fn upload_local_to_ssh(route: &SshRoute, sources: &[PathBuf], dest_dir: &str, to_tmp: bool, progress: &TransferProgress) -> io::Result<Vec<String>> {
+    if !to_tmp {
+        if let Some(Ok(paths)) = crate::files::rsync::try_rsync_upload(route, sources, dest_dir) {
+            return Ok(paths);
+        }
+    }
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let mut out = Vec::with_capacity(sources.len());
     for (idx, src) in sources.iter().enumerate() {
@@ -273,6 +278,9 @@ fn download_one_from_ssh(route: &SshRoute, path: &str, kind: FileKind, local_dir
 pub fn download_ssh_to_local(route: &SshRoute, remote_paths: &[String], local_dest_dir: &Path, progress: &TransferProgress) -> io::Result<Vec<PathBuf>> {
     if !local_dest_dir.is_dir() {
         return Err(io::Error::new(io::ErrorKind::NotFound, "local destination unavailable"));
+    }
+    if let Some(Ok(paths)) = crate::files::rsync::try_rsync_download(route, remote_paths, local_dest_dir) {
+        return Ok(paths);
     }
     let (probed, total) = probe_all_remote_entries(route, remote_paths)?;
     progress.set_total(total);

@@ -149,10 +149,10 @@ pub fn apply_vte_colors(vte: *mut GtkWidget, mode: ThemeMode) {
     if vte.is_null() {
         return;
     }
-    let (fg, bg, cursor, palette) = vte_colors_for(mode);
+    let (fg, bg, cursor, palette) = crate::custom_prefs::resolve_vte_colors(mode);
     unsafe {
-        vte_terminal_set_colors(vte, fg, bg, palette.as_ptr(), 16);
-        vte_terminal_set_color_cursor(vte, cursor);
+        vte_terminal_set_colors(vte, &fg, &bg, palette.as_ptr(), 16);
+        vte_terminal_set_color_cursor(vte, &cursor);
     }
 }
 

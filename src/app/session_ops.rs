@@ -29,6 +29,7 @@ extern "C" fn on_window_destroy(_w: *mut GtkWidget, _data: *mut c_void) {
         app.ssh_tunnels.stop_all();
     });
     crate::ctl_wire::shutdown_server();
+    crate::scrollback_restore::save_for_app();
     save_tabs();
     unsafe { gtk_main_quit() };
 }
@@ -1667,6 +1668,7 @@ fn apply_restored_font_scale(scale: f64) {
 
 pub(crate) fn restore_tabs() {
     let (store, saved) = TabStore::load();
+    let mut tails = crate::scrollback_restore::load_and_consume_snapshots();
     let state = saved.unwrap_or_else(|| {
         APP.with(|cell| default_tabs(&cell.borrow().as_ref().expect("app is initialized").config))
     });
@@ -1675,6 +1677,9 @@ pub(crate) fn restore_tabs() {
     for (idx, tab) in state.tabs.iter().cloned().enumerate() {
         let sid = open_tab(tab);
         apply_restored_meta(sid, state.pinned_at(idx), state.splits_at(idx));
+        if let Some(tail) = tails.remove(&idx) {
+            crate::scrollback_restore::replay_for_session(sid, &tail);
+        }
         ids.push(sid);
     }
     select_session(ids.get(state.active).copied().unwrap_or(0));

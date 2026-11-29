@@ -157,6 +157,7 @@ fn build_action_bar(root: *mut GtkWidget) -> *mut GtkWidget {
 fn build_reader_scroll(root: *mut GtkWidget) -> (*mut GtkWidget, buffer::Buffer) {
     unsafe {
         let scroll = gtk_scrolled_window_new(ptr::null_mut(), ptr::null_mut());
+        enable_overlay_scrolling(scroll);
         let buffer = buffer::Buffer::new();
         gtk_container_add(scroll, buffer.view);
         gtk_box_pack_start(root, scroll, 1, 1, 0);

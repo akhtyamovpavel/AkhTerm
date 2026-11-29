@@ -717,6 +717,7 @@ fn build_prompt_editor() -> (*mut GtkWidget, *mut GtkWidget, *mut c_void) {
     unsafe {
         let scroll = gtk_scrolled_window_new(ptr::null_mut(), ptr::null_mut());
         gtk_scrolled_window_set_policy(scroll, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        crate::ffi::enable_overlay_scrolling(scroll);
         gtk_scrolled_window_set_min_content_height(scroll, 140);
         let tv = gtk_text_view_new();
         gtk_text_view_set_wrap_mode(tv, GTK_WRAP_WORD_CHAR);

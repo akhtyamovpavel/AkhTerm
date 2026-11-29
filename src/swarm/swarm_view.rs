@@ -696,6 +696,7 @@ fn build_header_row(
 
 fn build_cards_scroller(root: *mut GtkWidget) -> *mut GtkWidget {
     let sw = unsafe { gtk_scrolled_window_new(ptr::null_mut(), ptr::null_mut()) };
+    crate::ffi::enable_overlay_scrolling(sw);
     let cards_box = unsafe { gtk_box_new(GTK_ORIENTATION_VERTICAL, 8) };
     unsafe {
         gtk_scrolled_window_set_policy(sw, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);

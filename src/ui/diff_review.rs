@@ -204,6 +204,7 @@ fn build_mode_row(root: *mut GtkWidget) -> (*mut GtkWidget, *mut GtkWidget, *mut
 fn build_scroll_box(root: *mut GtkWidget, css: &str, min_h: c_int, max_h: c_int) -> *mut GtkWidget {
     unsafe {
         let scroll = gtk_scrolled_window_new(ptr::null_mut(), ptr::null_mut());
+        enable_overlay_scrolling(scroll);
         add_class(scroll, css);
         gtk_scrolled_window_set_policy(scroll, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
         gtk_scrolled_window_set_min_content_height(scroll, min_h);
@@ -286,6 +287,7 @@ fn build_diff_scroll(root: *mut GtkWidget) -> buffer::DiffBuffer {
     unsafe {
         let scroll = gtk_scrolled_window_new(ptr::null_mut(), ptr::null_mut());
         gtk_scrolled_window_set_policy(scroll, GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+        enable_overlay_scrolling(scroll);
         let diff_buf = buffer::DiffBuffer::new();
         gtk_container_add(scroll, diff_buf.view);
         gtk_box_pack_start(root, scroll, 1, 1, 0);
