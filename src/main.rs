@@ -16,10 +16,16 @@ pub(crate) mod loop_guard;
 pub(crate) mod ports_ui;
 #[path = "terminal/gutter_ticks.rs"]
 pub(crate) mod gutter_ticks;
+#[path = "terminal/cast_recorder.rs"]
+pub(crate) mod cast_recorder;
 #[path = "terminal/osc_ext.rs"]
 pub(crate) mod osc_ext;
 #[path = "terminal/paste_guard.rs"]
 pub(crate) mod paste_guard;
+#[path = "terminal/snippets.rs"]
+pub(crate) mod snippets;
+#[path = "terminal/sync_input.rs"]
+pub(crate) mod sync_input;
 #[path = "swarm/pr_ci.rs"]
 pub(crate) mod pr_ci;
 #[path = "swarm/pr_ci_ui.rs"]

@@ -381,6 +381,7 @@ extern "C" fn on_vte_size_allocate(
     let ctx = unsafe { &*user_data.cast::<ResizeCtx>() };
     let ws = default_winsize_for_vte(vte);
     apply_winsize_to_master(&ctx.master_fd, &ws);
+    crate::cast_recorder::record_resize(vte as usize, ws.ws_col, ws.ws_row);
 }
 
 extern "C" fn drop_resize_ctx(data: *mut c_void, _closure: *mut c_void) {
@@ -568,6 +569,7 @@ impl RelayState {
             match read_nonblock(self.child_fd, scratch) {
                 Some(0) => break,
                 Some(n) => {
+                    crate::cast_recorder::record_output(self.vte_addr, &scratch[..n]);
                     events.clear();
                     self.parser.feed_with_lf(&scratch[..n], &mut self.to_vte.data, events);
                     self.handle_osc_events(events);
@@ -645,6 +647,7 @@ impl RelayState {
     }
 
     fn shutdown_fds(self) {
+        let _ = crate::cast_recorder::stop_recording(self.vte_addr);
         if let Ok(mut guard) = self.resize_handle.lock() {
             *guard = None;
         }

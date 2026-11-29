@@ -274,6 +274,7 @@ impl PaneHeader {
         crate::osc_ext::apply_progress_bar(self.progress_bar, crate::osc_ext::pane_progress(self.vte as usize));
         set_css_class(self.bar, c"pane-header-active", state.active);
         set_css_class(self.bar, c"pane-header-zoomed", state.zoomed);
+        crate::sync_input::decorate_pane_header(self.container, self.bar, self.agent_label, self.vte as usize);
         self.set_visible(visible);
     }
 

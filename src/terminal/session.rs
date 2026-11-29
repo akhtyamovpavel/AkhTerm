@@ -576,6 +576,7 @@ pub fn create_vte_widget(cwd: &str, argv_strs: &[&str]) -> (*mut GtkWidget, i32)
         event_link::connect(vte, pid, cwd);
         crate::tmux_copy::attach_vte_handlers(vte);
         crate::gutter_ticks::attach_vte_draw(vte);
+        crate::sync_input::attach_vte_commit(vte);
         g_signal_connect_data(
             vte,
             c"current-directory-uri-changed".as_ptr(),

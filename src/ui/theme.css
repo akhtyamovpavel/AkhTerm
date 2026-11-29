@@ -1704,3 +1704,14 @@ button.btn-pr-ci-fix {
     color: @danger;
     font-weight: 600;
 }
+
+.pane-header-bar.pane-header-sync,
+.pane-header-bar.pane-header-active.pane-header-sync {
+    background-color: @approval_bg;
+    border-bottom-color: @approval_border;
+    color: @approval_fg;
+}
+
+.sync-input-frame {
+    border: 1px solid @approval_border;
+}

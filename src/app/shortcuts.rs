@@ -227,10 +227,11 @@ fn dispatch_tab_action_key(keyval: c_uint, keycode: u16) -> bool {
 }
 
 fn dispatch_workspace_shortcut(keyval: c_uint, state: c_uint, keycode: u16) -> bool {
-    let handlers: [(fn(c_uint, c_uint, u16) -> bool, fn()); 3] = [
+    let handlers: [(fn(c_uint, c_uint, u16) -> bool, fn()); 4] = [
         (crate::task_dispatch::is_dispatch_shortcut, crate::task_dispatch::open_for_app),
         (crate::swarm_view::is_swarm_shortcut, topbar::toggle_swarm_view),
         (crate::diff_review::is_diff_review_shortcut, crate::diff_review::open_for_active),
+        (crate::sync_input::is_sync_input_shortcut, crate::sync_input::toggle_for_active),
     ];
     if let Some((_, run)) = handlers.iter().find(|(pred, _)| pred(keyval, state, keycode)) {
         run();
@@ -295,13 +296,22 @@ fn execute_palette_tool_action(action: palette::PaletteAction) {
         palette::PaletteAction::SwitchLocale => topbar::toggle_locale_for_app(),
         palette::PaletteAction::CheckUpdates => crate::about::trigger_check_updates(),
         palette::PaletteAction::OpenPortsMenu => crate::ports_ui::open_ports_popover_for_app(),
-        palette::PaletteAction::OpenRemoteMenu => {
-            if let Some(menu) = app_state::with_app(|app| app.remote_menu.clone()) {
-                menu.open_popover();
-            }
-        }
+        palette::PaletteAction::OpenRemoteMenu => open_remote_menu_for_app(),
         palette::PaletteAction::HandOffAgent(code) => crate::agent_handoff::trigger_handoff_by_code(code),
-        other => crate::cmd_marks::execute_palette_action(other),
+        other => dispatch_other_palette_action(other),
+    }
+}
+
+fn open_remote_menu_for_app() {
+    let menu = app_state::with_app(|app| app.remote_menu.clone());
+    if let Some(m) = menu {
+        m.open_popover();
+    }
+}
+
+fn dispatch_other_palette_action(action: palette::PaletteAction) {
+    if !crate::snippets::try_execute_palette_action(&action) {
+        crate::cmd_marks::execute_palette_action(action);
     }
 }
 
