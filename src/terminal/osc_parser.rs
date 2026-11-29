@@ -5,6 +5,7 @@ use std::time::Instant;
 pub const MAX_OSC52_BYTES: usize = 2_097_152;
 const MAX_OSC52_SEL_LEN: usize = 32;
 const MAX_OSC133_BUF_LEN: usize = 64;
+const MAX_OSC_EXT_BYTES: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OscEvent {
@@ -14,6 +15,8 @@ pub enum OscEvent {
     CommandStart,
     CommandExecuted,
     CommandFinish { exit_code: Option<i32> },
+    Progress(crate::osc_ext::OscProgress),
+    Notify(crate::osc_ext::OscNotification),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -186,6 +189,8 @@ enum OscState {
     Osc52BodyEsc,
     Osc133Body,
     Osc133BodyEsc,
+    OscExtBody,
+    OscExtBodyEsc,
 }
 
 pub struct OscStreamParser {
@@ -193,6 +198,9 @@ pub struct OscStreamParser {
     code_buf: Vec<u8>,
     sel_len: usize,
     osc133_buf: Vec<u8>,
+    ext_code: Vec<u8>,
+    ext_buf: Vec<u8>,
+    osc99: crate::osc_ext::Osc99Assembler,
     b64: Base64Stream,
     saw_query: bool,
     saw_body_non_ws: bool,
@@ -212,6 +220,9 @@ impl OscStreamParser {
             code_buf: Vec::with_capacity(16),
             sel_len: 0,
             osc133_buf: Vec::with_capacity(MAX_OSC133_BUF_LEN),
+            ext_code: Vec::with_capacity(4),
+            ext_buf: Vec::with_capacity(256),
+            osc99: crate::osc_ext::Osc99Assembler::default(),
             b64: Base64Stream::new(),
             saw_query: false,
             saw_body_non_ws: false,
@@ -281,6 +292,8 @@ impl OscStreamParser {
             OscState::Osc52BodyEsc => self.step_osc52_esc(byte, out, OscState::Osc52Body, true, events),
             OscState::Osc133Body => self.step_osc133_body(byte, out, events),
             OscState::Osc133BodyEsc => self.step_osc133_esc(byte, out, events),
+            OscState::OscExtBody => self.step_osc_ext_body(byte, events),
+            OscState::OscExtBodyEsc => self.step_osc_ext_esc(byte, out, events),
         }
     }
 
@@ -318,6 +331,14 @@ impl OscStreamParser {
             out.extend_from_slice(b"\x1b]133;");
             self.osc133_buf.clear();
             self.state = OscState::Osc133Body;
+            return;
+        }
+        if matches!(self.code_buf.as_slice(), b"9" | b"99" | b"777") {
+            self.ext_code.clear();
+            self.ext_code.extend_from_slice(&self.code_buf);
+            self.ext_buf.clear();
+            self.code_buf.clear();
+            self.state = OscState::OscExtBody;
             return;
         }
         if self.code_buf == b"7" || self.code_buf == b"8" {
@@ -483,6 +504,38 @@ impl OscStreamParser {
             events.push(ev);
         }
         self.osc133_buf.clear();
+        self.state = OscState::Ground;
+    }
+
+    fn step_osc_ext_body(&mut self, byte: u8, events: &mut Vec<OscEvent>) {
+        if byte == 0x07 {
+            self.finish_osc_ext(events);
+        } else if byte == 0x1b {
+            self.state = OscState::OscExtBodyEsc;
+        } else if matches!(byte, 0x18 | 0x1a) {
+            self.ext_buf.clear();
+            self.state = OscState::Ground;
+        } else if self.ext_buf.len() < MAX_OSC_EXT_BYTES {
+            self.ext_buf.push(byte);
+        }
+    }
+
+    fn step_osc_ext_esc(&mut self, byte: u8, out: &mut Vec<u8>, events: &mut Vec<OscEvent>) {
+        if byte == b'\\' {
+            self.finish_osc_ext(events);
+        } else {
+            self.ext_buf.clear();
+            self.handle_aborted_esc(byte, out);
+        }
+    }
+
+    fn finish_osc_ext(&mut self, events: &mut Vec<OscEvent>) {
+        if let Ok(payload) = std::str::from_utf8(&self.ext_buf) {
+            if let Some(ev) = crate::osc_ext::dispatch_ext_osc(&self.ext_code, payload, &mut self.osc99) {
+                events.push(ev);
+            }
+        }
+        self.ext_buf.clear();
         self.state = OscState::Ground;
     }
 }

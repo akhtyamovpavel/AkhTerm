@@ -119,3 +119,29 @@ button.new-tab:hover {
     min-height: 4px;
     margin: 1px;
 }
+
+progressbar.tab-progress,
+progressbar.tab-progress trough,
+progressbar.tab-progress progress {
+    min-height: 3px;
+    min-width: 0;
+    border: none;
+    border-radius: 2px;
+}
+
+progressbar.tab-progress trough {
+    background-color: @surface;
+}
+
+progressbar.tab-progress.osc-progress-normal progress,
+progressbar.tab-progress.osc-progress-indeterminate progress {
+    background-color: @focus;
+}
+
+progressbar.tab-progress.osc-progress-error progress {
+    background-color: @danger;
+}
+
+progressbar.tab-progress.osc-progress-paused progress {
+    background-color: @approval_fg;
+}

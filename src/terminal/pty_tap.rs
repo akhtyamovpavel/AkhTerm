@@ -557,6 +557,8 @@ impl RelayState {
                     crate::cmd_marks::enqueue_osc133_event(self.vte_addr, ev, *lf);
                     schedule_osc133_done(self.vte_addr, code, secs, &self.sink);
                 }
+                OscEvent::Progress(p) => crate::osc_ext::enqueue_progress(self.vte_addr, *p),
+                OscEvent::Notify(n) => crate::osc_ext::enqueue_notify(self.vte_addr, n.clone()),
             }
         }
     }

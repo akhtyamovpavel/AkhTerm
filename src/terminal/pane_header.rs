@@ -62,11 +62,13 @@ pub struct PaneHeaderState {
 pub struct PaneHeader {
     pub container: *mut GtkWidget,
     pub bar: *mut GtkWidget,
+    vte: *mut GtkWidget,
     dot_label: *mut GtkWidget,
     agent_label: *mut GtkWidget,
     cwd_label: *mut GtkWidget,
     status_label: *mut GtkWidget,
     ctx_label: *mut GtkWidget,
+    progress_bar: *mut GtkWidget,
 }
 
 fn install_header_css() {
@@ -208,6 +210,17 @@ fn wrap_header_vbox(bar: *mut GtkWidget, scroll: *mut GtkWidget) -> *mut GtkWidg
     }
 }
 
+fn make_pane_progress() -> *mut GtkWidget {
+    unsafe {
+        let pbar = crate::ffi::gtk_progress_bar_new();
+        add_css_class(pbar, c"tab-progress");
+        gtk_widget_set_size_request(pbar, 48, 4);
+        gtk_widget_set_no_show_all(pbar, 1);
+        gtk_widget_set_visible(pbar, 0);
+        pbar
+    }
+}
+
 impl PaneHeader {
     pub fn wrap(scroll: *mut GtkWidget, vte: *mut GtkWidget) -> Self {
         ensure_pane_header_css();
@@ -216,10 +229,12 @@ impl PaneHeader {
         let cwd_label = make_header_label(c"pane-header-cwd", PANGO_ELLIPSIZE_MIDDLE);
         let status_label = make_header_label(c"pane-header-status", PANGO_ELLIPSIZE_END);
         let ctx_label = make_header_label(c"pane-header-ctx", PANGO_ELLIPSIZE_END);
+        let progress_bar = make_pane_progress();
         let close = make_close_button(vte);
         let bar = build_bar(dot_label, agent_label, cwd_label, status_label, ctx_label, close);
+        unsafe { gtk_box_pack_end(bar as *mut GtkBox, progress_bar, 0, 0, 2) };
         let container = wrap_header_vbox(bar, scroll);
-        Self { container, bar, dot_label, agent_label, cwd_label, status_label, ctx_label }
+        Self { container, bar, vte, dot_label, agent_label, cwd_label, status_label, ctx_label, progress_bar }
     }
 
     #[cfg(test)]
@@ -227,11 +242,13 @@ impl PaneHeader {
         Self {
             container: ptr::null_mut(),
             bar: ptr::null_mut(),
+            vte: ptr::null_mut(),
             dot_label: ptr::null_mut(),
             agent_label: ptr::null_mut(),
             cwd_label: ptr::null_mut(),
             status_label: ptr::null_mut(),
             ctx_label: ptr::null_mut(),
+            progress_bar: ptr::null_mut(),
         }
     }
 
@@ -254,6 +271,7 @@ impl PaneHeader {
             &format_status_badge(state.exit_code, state.elapsed_secs),
         );
         set_label_str(self.ctx_label, &state.ctx_badge);
+        crate::osc_ext::apply_progress_bar(self.progress_bar, crate::osc_ext::pane_progress(self.vte as usize));
         set_css_class(self.bar, c"pane-header-active", state.active);
         set_css_class(self.bar, c"pane-header-zoomed", state.zoomed);
         self.set_visible(visible);

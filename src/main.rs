@@ -10,10 +10,18 @@ mod markdown;
 pub(crate) mod port_radar;
 #[path = "ui/ports_ui.rs"]
 pub(crate) mod ports_ui;
+#[path = "terminal/gutter_ticks.rs"]
+pub(crate) mod gutter_ticks;
+#[path = "terminal/osc_ext.rs"]
+pub(crate) mod osc_ext;
 #[path = "swarm/pr_ci.rs"]
 pub(crate) mod pr_ci;
 #[path = "swarm/pr_ci_ui.rs"]
 pub(crate) mod pr_ci_ui;
+#[path = "terminal/shell_integration.rs"]
+pub(crate) mod shell_integration;
+#[path = "ui/shell_section.rs"]
+pub(crate) mod shell_section;
 pub(crate) mod remote;
 mod swarm;
 mod sys;

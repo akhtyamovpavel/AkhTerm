@@ -39,12 +39,13 @@ struct HookRowWidgets {
 }
 
 struct HooksSectionState {
-    root: *mut GtkWidget,
+    outer: *mut GtkWidget,
     title_lbl: *mut GtkWidget,
     subtitle_lbl: *mut GtkWidget,
     install_all_btn: *mut GtkWidget,
     feedback_lbl: *mut GtkWidget,
     rows: Vec<HookRowWidgets>,
+    shell: crate::shell_section::ShellSection,
     home_dir: PathBuf,
 }
 
@@ -55,11 +56,12 @@ pub(crate) struct HooksSection {
 
 impl HooksSection {
     pub(crate) fn widget(&self) -> *mut GtkWidget {
-        self.state.root
+        self.state.outer
     }
 
     pub(crate) fn refresh_labels(&self) {
         refresh_section(&self.state);
+        self.state.shell.refresh_labels();
     }
 }
 
@@ -117,6 +119,16 @@ fn build_all_rows(root: *mut GtkWidget) -> Vec<HookRowWidgets> {
     rows
 }
 
+fn wrap_with_shell(hooks_root: *mut GtkWidget, home: &std::path::Path) -> (*mut GtkWidget, crate::shell_section::ShellSection) {
+    let shell = crate::shell_section::build_shell_section(home.to_path_buf());
+    let outer = unsafe { gtk_box_new(GTK_ORIENTATION_VERTICAL, 10) };
+    unsafe {
+        gtk_box_pack_start(outer, hooks_root, 0, 1, 0);
+        gtk_box_pack_start(outer, shell.widget(), 0, 1, 0);
+    }
+    (outer, shell)
+}
+
 pub(crate) fn build_hooks_section(home_dir: PathBuf) -> HooksSection {
     let root = unsafe { gtk_box_new(GTK_ORIENTATION_VERTICAL, 6) };
     add_class(root, "settings-card");
@@ -131,8 +143,9 @@ pub(crate) fn build_hooks_section(home_dir: PathBuf) -> HooksSection {
     }
     let rows = build_all_rows(root);
     unsafe { gtk_box_pack_start(root, feedback_lbl, 0, 0, 0) };
+    let (outer, shell) = wrap_with_shell(root, &home_dir);
     let state = Rc::new(HooksSectionState {
-        root, title_lbl, subtitle_lbl, install_all_btn, feedback_lbl, rows, home_dir,
+        outer, title_lbl, subtitle_lbl, install_all_btn, feedback_lbl, rows, shell, home_dir,
     });
     connect_signals(&state);
     refresh_section(&state);
