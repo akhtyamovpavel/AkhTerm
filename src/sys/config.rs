@@ -106,6 +106,7 @@ pub struct WorkspaceConfig {
     pub ssh_mux_enabled: bool,
     pub pr_ci_enabled: bool,
     pub notify_secs: u64,
+    pub guard: crate::budget_guard::GuardConfig,
     new_tab: String,
 }
 
@@ -127,6 +128,7 @@ impl Default for WorkspaceConfig {
             ssh_mux_enabled: false,
             pr_ci_enabled: false,
             notify_secs: DEFAULT_NOTIFY_SECS,
+            guard: crate::budget_guard::GuardConfig::default(),
             new_tab: "shell".to_owned(),
         }
     }
@@ -214,6 +216,7 @@ impl WorkspaceConfig {
             ["ssh-mux", raw] => set_bool_pref(&mut self.ssh_mux_enabled, raw),
             ["gh-pr-poll", raw] => set_bool_pref(&mut self.pr_ci_enabled, raw),
             ["notify-secs", raw] => self.set_notify_secs(raw),
+            [key, raw] => crate::budget_guard::apply_guard_config_field(&mut self.guard, key, raw),
             _ => false,
         }
     }

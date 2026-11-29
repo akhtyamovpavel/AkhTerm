@@ -573,7 +573,7 @@ fn assemble_active_pack(src: &ActiveHandoffSource, target: HandoffAgent, locale:
     let terminal_raw = if src.vte.is_null() { String::new() } else { extract_vte_text(src.vte) };
     let (git_branch, git_diff_stat) = collect_git_context(cwd_path);
     let active_brief = find_active_brief(cwd_path, &terminal_raw, src.briefs_dir.as_deref());
-    build_handoff_pack(&HandoffPackInput {
+    let pack = build_handoff_pack(&HandoffPackInput {
         session_title: src.title.clone(),
         source_agent: src.agent.clone(),
         target_agent: target,
@@ -584,7 +584,8 @@ fn assemble_active_pack(src: &ActiveHandoffSource, target: HandoffAgent, locale:
         active_brief,
         health: src.health,
         locale,
-    })
+    });
+    crate::secret_redact::scrub_for_export(&pack)
 }
 
 fn open_handoff_tab(src: ActiveHandoffSource, target: HandoffAgent, pack: &str, packs_dir: &Path, locale: UiLocale) -> usize {

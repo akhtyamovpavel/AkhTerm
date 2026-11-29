@@ -215,7 +215,8 @@ pub fn format_failed_ci_prompt(pr: &PrCiInfo, check: Option<&FailedCheck>, log_t
     } else {
         (format!("Fix failing CI on PR #{} ({}) in check `{check_name}`.\nURL: {link}", pr.number, pr.title), "Failed CI step log tail:")
     };
-    format!("{head}\n\n{sub}\n```text\n{}\n```\n", log_tail.trim_end())
+    let scrubbed = crate::secret_redact::scrub_for_export(log_tail.trim_end());
+    format!("{head}\n\n{sub}\n```text\n{scrubbed}\n```\n")
 }
 
 fn run_gh_cmd(repo_root: &str, args: &[&str]) -> Result<String, String> {

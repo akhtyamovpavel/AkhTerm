@@ -51,6 +51,7 @@ fn parse_v2_extra(
         "checkpoint" => Some(parse_checkpoint(args, sock, env_pane)),
         "set-badge" | "set_badge" => Some(parse_set_badge(args, sock, env_pane)),
         "preview" => Some(parse_preview(args, sock, env_pane, cwd, read_stdin)),
+        "guard-check" | "guard_check" | "pre-tool-use" => Some(parse_guard_check(args, sock, env_pane, read_stdin)),
         _ => None,
     }
 }
@@ -66,7 +67,7 @@ fn push_flag(tok: &str, args: &[String], i: &mut usize, out: &mut CliTokens) -> 
     if tok == "--socket" {
         *i += 1;
         out.sock = Some(PathBuf::from(args.get(*i).ok_or("--socket requires a value")?));
-    } else if matches!(tok, "--enter" | "--json" | "--clear" | "--stdin" | "-") {
+    } else if matches!(tok, "--enter" | "--json" | "--clear" | "--stdin" | "--cost-check" | "--reset" | "-") {
         out.flags.push((tok.to_owned(), None));
     } else if tok.starts_with("--") {
         *i += 1;
@@ -217,4 +218,33 @@ fn parse_preview(
         path, content, title: flag_val(&t, "--title"),
     };
     Ok(CliCommand::Request { socket: t.sock, request, json_output: false })
+}
+
+fn read_guard_stdin(t: &CliTokens, read_stdin: &mut impl FnMut() -> Result<String, String>) -> Option<(String, Option<String>)> {
+    if !flag_has(t, "--stdin") {
+        return None;
+    }
+    let raw = read_stdin().ok()?;
+    crate::loop_guard::parse_pre_tool_use_json(&raw)
+}
+
+fn parse_guard_check(
+    args: &[String], sock: Option<PathBuf>, env_pane: Option<&str>,
+    read_stdin: &mut impl FnMut() -> Result<String, String>,
+) -> Result<CliCommand, String> {
+    let mut t = split_tokens(args, sock, &["--pane", "--tool", "--target", "--stdin", "--cost-check", "--reset", "--json"])?;
+    let stdin_info = read_guard_stdin(&t, read_stdin);
+    let tool = flag_val(&t, "--tool").or_else(|| stdin_info.as_ref().map(|(n, _)| n.clone())).unwrap_or_else(|| "tool".into());
+    let target = flag_val(&t, "--target").or_else(|| stdin_info.and_then(|(_, tgt)| tgt));
+    let pane_id = take_pane(&mut t, env_pane);
+    let json_output = flag_has(&t, "--json");
+    let request = CtlRequest::GuardCheck { pane_id, tool, target, reset: flag_has(&t, "--reset"), cost_check: flag_has(&t, "--cost-check") };
+    Ok(CliCommand::Request { socket: t.sock, request, json_output })
+}
+
+pub fn exit_code_for_error(msg: &str) -> Option<std::process::ExitCode> {
+    let rest = msg.strip_prefix("throttle:")?;
+    let (_, reason) = rest.split_once(':').unwrap_or(("0", rest));
+    eprintln!("akhterm guard: {reason}");
+    Some(std::process::ExitCode::from(2))
 }

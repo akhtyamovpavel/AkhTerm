@@ -277,7 +277,8 @@ pub fn format_dispatch_markdown(slug: &str, prompt: &str, ts: u64) -> String {
 
 pub fn write_dispatch_file(dir: &Path, slug: &str, prompt: &str, ts: u64) -> io::Result<PathBuf> {
     let path = unique_dispatch_path(dir, slug, ts);
-    let body = format_dispatch_markdown(slug, prompt, ts);
+    let scrubbed = crate::secret_redact::scrub_for_export(prompt);
+    let body = format_dispatch_markdown(slug, &scrubbed, ts);
     write_state_file(&path, &body)?;
     Ok(path)
 }

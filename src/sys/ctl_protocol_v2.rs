@@ -51,6 +51,9 @@ pub fn encode_v2_request(req: &CtlRequest) -> JsonVal {
         CtlRequest::Checkpoint { pane_id, label } => encode_checkpoint(pane_id, label),
         CtlRequest::SetBadge { pane_id, text } => encode_set_badge(pane_id, text),
         CtlRequest::Preview { pane_id, path, content, title } => encode_preview(pane_id, path, content, title),
+        CtlRequest::GuardCheck { pane_id, tool, target, reset, cost_check } => {
+            encode_guard_check(pane_id, tool, target, *reset, *cost_check)
+        }
         _ => JsonVal::Null,
     }
 }
@@ -149,8 +152,24 @@ pub fn decode_v2_request(cmd: &str, val: &JsonVal) -> Option<Result<CtlRequest, 
         })),
         "set_badge" | "set-badge" => Some(decode_set_badge(val)),
         "preview" => Some(decode_preview(val)),
+        "guard_check" | "guard-check" | "pre-tool-use" => Some(decode_guard_check(val)),
         _ => None,
     }
+}
+
+fn encode_guard_check(pane_id: &Option<String>, tool: &str, target: &Option<String>, reset: bool, cost_check: bool) -> JsonVal {
+    JsonVal::Object(vec![
+        ("cmd".into(), j_str("guard_check")), ("pane_id".into(), j_opt_str(pane_id)),
+        ("tool".into(), j_str(tool)), ("target".into(), j_opt_str(target)),
+        ("reset".into(), JsonVal::Bool(reset)), ("cost_check".into(), JsonVal::Bool(cost_check)),
+    ])
+}
+
+fn decode_guard_check(val: &JsonVal) -> Result<CtlRequest, String> {
+    Ok(CtlRequest::GuardCheck {
+        pane_id: opt_str(val, "pane_id"), tool: opt_str(val, "tool").unwrap_or_else(|| "tool".into()),
+        target: opt_str(val, "target"), reset: flag_bool(val, "reset"), cost_check: flag_bool(val, "cost_check"),
+    })
 }
 
 fn decode_new_tab(val: &JsonVal) -> Result<CtlRequest, String> {

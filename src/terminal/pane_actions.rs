@@ -700,7 +700,7 @@ fn finish_paste(vte: *mut GtkWidget, footer: *mut GtkWidget, image: Option<(Stri
             set_label_text(footer, &status);
         }
     } else {
-        unsafe { vte_terminal_paste_clipboard(vte) };
+        crate::paste_guard::paste_clipboard_guarded(vte, footer);
     }
     unsafe { gtk_widget_grab_focus(vte) };
 }

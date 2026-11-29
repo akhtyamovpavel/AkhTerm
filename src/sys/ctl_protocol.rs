@@ -69,6 +69,7 @@ pub enum CtlRequest {
     Checkpoint { pane_id: Option<String>, label: Option<String> },
     SetBadge { pane_id: String, text: Option<String> },
     Preview { pane_id: Option<String>, path: Option<String>, content: Option<String>, title: Option<String> },
+    GuardCheck { pane_id: Option<String>, tool: String, target: Option<String>, reset: bool, cost_check: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
