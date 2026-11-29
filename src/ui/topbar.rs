@@ -583,7 +583,8 @@ fn push_session_view(
     accumulate_session_counts(s, is_act, out, &local_dir);
     let mi_badge = session_mi_badge(local_dir.as_deref(), mi_map, home);
     let git_badge = session_git_badge(s, local_dir.as_deref(), git_map, home);
-    out.rows.push(s.sidebar_row.prepare_update(idx, s, mi_badge, &git_badge, is_act));
+    let pr_pill = crate::pr_ci::pill_for_local_dir(local_dir.as_deref(), home, i18n::current_locale());
+    out.rows.push(s.sidebar_row.prepare_update(idx, s, mi_badge, &git_badge, is_act).with_pr_pill(pr_pill));
     out.tabs.push(s.top_tab.prepare_update(s, is_act));
 }
 
@@ -611,6 +612,7 @@ impl UiRefreshPlan {
         app.mi_scheduler.observe_directory(pane, &home);
         app.mi_scheduler.sync_targets(&app.config.mi_directories(), &local_cwds, &home);
         app.git_scheduler.sync_targets(&local_cwds, &home);
+        crate::pr_ci::sync_from_cwds(&local_cwds, &home);
         let mi_map = app.mi_scheduler.snapshot();
         let git_map = app.git_scheduler.snapshot();
         let views = prepare_session_views(app, &mi_map, &git_map, &home);
@@ -764,6 +766,7 @@ pub(crate) fn apply_live_preferences(prefs: &config::UserPrefs) {
     pty_tap::set_osc52_enabled(prefs.osc52_enabled);
     pty_tap::set_notify_threshold_secs(prefs.notify_secs);
     crate::ssh_mux::apply_global_mux_pref(prefs.ssh_mux_enabled);
+    crate::pr_ci::apply_global_pref(prefs.pr_ci_enabled);
     let vtes = app_state::with_app_mut(|app| {
         app.config.apply_user_prefs(prefs);
         collect_app_vtes(app)

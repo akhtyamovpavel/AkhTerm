@@ -594,6 +594,16 @@ pub mod i18n_text {
         c"Share ControlMaster socket across tabs, Files, Diff, Markdown, and 2FA hosts",
     );
     pub fn settings_ssh_mux_hint() -> &'static CStr { SETTINGS_SSH_MUX_HINT.cstr() }
+    pub const SETTINGS_PR_CI: UiText = UiText::new(
+        c"Статус PR и CI (gh)",
+        c"PR & CI Polling (gh)",
+    );
+    pub fn settings_pr_ci() -> &'static CStr { SETTINGS_PR_CI.cstr() }
+    pub const SETTINGS_PR_CI_HINT: UiText = UiText::new(
+        c"Фоновый опрос gh pr checks для активных веток (раз в 60 с)",
+        c"Low-frequency gh pr checks polling per active branch (every 60s)",
+    );
+    pub fn settings_pr_ci_hint() -> &'static CStr { SETTINGS_PR_CI_HINT.cstr() }
     pub const SETTINGS_NOTIFY_SECS: UiText = UiText::new(c"Порог уведомлений (сек)", c"Long Command Notify (sec)");
     pub fn settings_notify_secs() -> &'static CStr { SETTINGS_NOTIFY_SECS.cstr() }
     pub const SETTINGS_NOTIFY_HINT: UiText = UiText::new(c"Для команд дольше N сек (0 — выключено)", c"Notify after N sec (0 — disabled)");
@@ -1124,6 +1134,8 @@ mod tests {
             i18n_text::SETTINGS_BTN, i18n_text::SETTINGS_TIP, i18n_text::SETTINGS_TITLE,
             i18n_text::SETTINGS_SUBTITLE, i18n_text::SETTINGS_THEME, i18n_text::SETTINGS_LOCALE,
             i18n_text::SETTINGS_FONT, i18n_text::SETTINGS_SCROLLBACK, i18n_text::SETTINGS_OSC52,
+            i18n_text::SETTINGS_SSH_MUX, i18n_text::SETTINGS_SSH_MUX_HINT,
+            i18n_text::SETTINGS_PR_CI, i18n_text::SETTINGS_PR_CI_HINT,
             i18n_text::SETTINGS_NOTIFY_SECS, i18n_text::SETTINGS_ABOUT_BTN, i18n_text::SETTINGS_CLOSE_BTN,
             i18n_text::ABOUT_TITLE, i18n_text::ABOUT_SUBTITLE, i18n_text::ABOUT_COPY_BTN,
             i18n_text::ABOUT_COPIED_BTN, i18n_text::ABOUT_CLOSE_BTN, i18n_text::ABOUT_CHECK_UPDATES_BTN,

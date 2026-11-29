@@ -126,6 +126,33 @@ button.sidebar-action:focus {
     color: @mi_b;
 }
 
+.sidebar-pr-pill {
+    background-image: none;
+    background-color: @surface;
+    border: 1px solid @border;
+    border-radius: 4px;
+    color: @muted;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 0 5px;
+}
+
+.sidebar-pr-pill.sidebar-pr-pass {
+    color: @ready;
+}
+
+.sidebar-pr-pill.sidebar-pr-fail {
+    background-color: @danger_bg;
+    border-color: @danger_border;
+    color: @danger;
+}
+
+.sidebar-pr-pill.sidebar-pr-pending {
+    background-color: @approval_bg;
+    border-color: @approval_border;
+    color: @approval_fg;
+}
+
 .sidebar-metric.sidebar-metric-warn {
     color: @mi_b;
 }
