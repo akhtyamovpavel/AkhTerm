@@ -179,17 +179,27 @@ agy_pids() {
 }
 
 agy_fd() {
-  _pd="$1"; _br="$2"; [ -n "$_pd" ] || return 1; _fb=""
+  _pd="$1"; _br="$2"; [ -n "$_pd" ] || return 1; _fb=""; _ar="${_br%/brain}"
   for _ap in $(agy_pids "$_pd"); do
     [ -d "$P_ROOT/$_ap/fd" ] || continue
     for _fd in "$P_ROOT/$_ap/fd"/*; do
       _t=$(readlink "$_fd" 2>/dev/null) || continue
-      case "$_t" in "$_br/"*) _rl="${_t#"$_br/"}"; _id="${_rl%%/*}"; [ -n "$_id" ] || continue
-        agy_is_sub "$_br" "$_id" && continue
-        _cd="$_br/$_id/.system_generated/logs/transcript.jsonl"
-        [ -f "$_cd" ] || _cd="$_br/$_id/transcript.jsonl"; [ -f "$_cd" ] || continue
-        case "${_t##*/}" in transcript*) printf '%s' "$_cd"; return 0 ;; esac
-        [ -z "$_fb" ] || [ "$_cd" -nt "$_fb" ] && _fb="$_cd" ;; esac
+      _id=""; _dr=0
+      case "$_t" in
+        "$_br/"*) _rl="${_t#"$_br/"}"; _id="${_rl%%/*}"
+          case "${_t##*/}" in transcript*) _dr=1 ;; esac ;;
+        "$_ar/presence/"*.lock) _bn="${_t#"$_ar/presence/"}"
+          case "$_bn" in */*|.*) ;; *) _id="${_bn%.lock}"; _dr=1 ;; esac ;;
+        "$_ar/conversations/"*.db|"$_ar/conversations/"*.db-wal|"$_ar/conversations/"*.db-shm)
+          _bn="${_t#"$_ar/conversations/"}"
+          case "$_bn" in */*|.*) ;; *) _id="${_bn%.db-wal}"; _id="${_id%.db-shm}"; _id="${_id%.db}" ;; esac ;;
+      esac
+      [ -n "$_id" ] || continue
+      agy_is_sub "$_br" "$_id" && continue
+      _cd="$_br/$_id/.system_generated/logs/transcript.jsonl"
+      [ -f "$_cd" ] || _cd="$_br/$_id/transcript.jsonl"; [ -f "$_cd" ] || continue
+      [ "$_dr" -eq 1 ] && { printf '%s' "$_cd"; return 0; }
+      [ -z "$_fb" ] || [ "$_cd" -nt "$_fb" ] && _fb="$_cd"
     done
   done
   [ -n "$_fb" ] && { printf '%s' "$_fb"; return 0; }

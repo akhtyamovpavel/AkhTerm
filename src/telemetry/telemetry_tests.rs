@@ -660,6 +660,58 @@ fn discovers_local_codex_large_header_ignoring_subagents_and_empty_rollouts() {
 }
 
 #[test]
+fn maps_agy_presence_lock_and_conversation_db_fd_targets() {
+    let base = temp_dir("agy_lock_fd");
+    let agy_root = base.join("home/.gemini/antigravity-cli");
+    let brain_root = agy_root.join("brain");
+    let tr = write_brain_log(&brain_root, "conv-a", "{\"type\":\"USER_INPUT\"}\n", 10);
+    let lock = agy_root.join("presence/conv-a.lock");
+    let deleted = agy_root.join("presence/conv-a.lock (deleted)");
+    let db = agy_root.join("conversations/conv-a.db-wal");
+    let summaries = agy_root.join("conversation_summaries.db");
+
+    assert_eq!(transcript_from_fd_target(&lock, &brain_root).as_deref(), Some(tr.as_path()));
+    assert_eq!(transcript_from_fd_target(&db, &brain_root).as_deref(), Some(tr.as_path()));
+    assert_eq!(transcript_from_fd_target(&deleted, &brain_root), None);
+    assert_eq!(transcript_from_fd_target(&summaries, &brain_root), None);
+    let _ = fs::remove_dir_all(&base);
+}
+
+fn seed_agy_lock_file(agy_root: &Path, sub: &str, name: &str) -> fs::File {
+    let dir = agy_root.join(sub);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    fs::write(&path, b"lock").unwrap();
+    fs::File::open(&path).unwrap()
+}
+
+#[test]
+fn discovers_agy_transcript_via_live_presence_lock_fd() {
+    let base = temp_dir("agy_live_lock");
+    let home = base.join("home");
+    let agy_root = home.join(".gemini/antigravity-cli");
+    let brain = agy_root.join("brain");
+    let ws = home.join("Productivity");
+    fs::create_dir_all(&ws).unwrap();
+
+    let own = write_brain_log(&brain, "conv-own", "{\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":4000,\"cache_read_tokens\":36000,\"output_tokens\":200}\n", 10);
+    let _other = write_brain_log(&brain, "conv-other", "{\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":9000,\"cache_read_tokens\":90000,\"output_tokens\":100}\n", 20);
+    let _newest = write_brain_log(&brain, "conv-newest", &format!("{{\"content\":\"{}/ДОСКА.md\"}}\n", ws.display()), 30);
+    let _sub = write_brain_log(&brain, "conv-sub", "{\"type\":\"PLANNER_RESPONSE\",\"input_tokens\":1000}\n", 40);
+    register_subagent(&brain, "conv-own", "conv-sub");
+
+    let _db_fd = seed_agy_lock_file(&agy_root, "conversations", "conv-other.db");
+    let _sub_fd = seed_agy_lock_file(&agy_root, "presence", "conv-sub.lock");
+    let lock_fd = seed_agy_lock_file(&agy_root, "presence", "conv-own.lock");
+
+    let pid = std::process::id() as i32;
+    let found = discover_transcript(&home, &ws.to_string_lossy(), pid, "AGY");
+    assert_eq!(found, Some((own, TelemetrySource::Agy)));
+    drop(lock_fd);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
 fn maintainability_index_stays_above_targets() {
     let targets = [
         ("telemetry.rs", include_str!("telemetry.rs"), 60.5),

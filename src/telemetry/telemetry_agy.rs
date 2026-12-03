@@ -85,14 +85,60 @@ fn push_candidate_if_file(brain_entry: &Path, list: &mut Vec<(u64, PathBuf)>) {
     }
 }
 
-pub fn transcript_from_fd_target(target: &Path, brain_root: &Path) -> Option<PathBuf> {
+fn single_file_name(rel: &Path) -> Option<&str> {
+    let mut comps = rel.components();
+    let name = comps.next()?.as_os_str().to_str()?;
+    comps.next().is_none().then_some(name)
+}
+
+fn valid_conv_id(id: &str) -> Option<String> {
+    (!id.is_empty() && !id.starts_with('.') && !id.contains('/')).then(|| id.to_owned())
+}
+
+fn brain_fd_id(target: &Path, brain_root: &Path) -> Option<(String, bool)> {
     let rel = target.strip_prefix(brain_root).ok()?;
-    let id = rel.components().next()?.as_os_str();
-    if id.is_empty() {
-        return None;
+    let id = valid_conv_id(rel.components().next()?.as_os_str().to_str()?)?;
+    let direct = target.file_name().is_some_and(|n| n.to_string_lossy().starts_with("transcript"));
+    Some((id, direct))
+}
+
+fn presence_fd_id(target: &Path, agy_root: &Path) -> Option<(String, bool)> {
+    let rel = target.strip_prefix(agy_root.join("presence")).ok()?;
+    let id = valid_conv_id(single_file_name(rel)?.strip_suffix(".lock")?)?;
+    Some((id, true))
+}
+
+fn conversation_db_fd_id(target: &Path, agy_root: &Path) -> Option<(String, bool)> {
+    let rel = target.strip_prefix(agy_root.join("conversations")).ok()?;
+    let name = single_file_name(rel)?;
+    let raw = name
+        .strip_suffix(".db-wal")
+        .or_else(|| name.strip_suffix(".db-shm"))
+        .or_else(|| name.strip_suffix(".db"))?;
+    Some((valid_conv_id(raw)?, false))
+}
+
+fn agy_fd_id_and_direct(target: &Path, brain_root: &Path) -> Option<(String, bool)> {
+    if let Some(hit) = brain_fd_id(target, brain_root) {
+        return Some(hit);
     }
-    let candidate = brain_root.join(id).join(".system_generated/logs/transcript.jsonl");
-    candidate.is_file().then_some(candidate)
+    let agy_root = brain_root.parent()?;
+    presence_fd_id(target, agy_root).or_else(|| conversation_db_fd_id(target, agy_root))
+}
+
+fn resolve_brain_transcript(brain_root: &Path, id: &str) -> Option<PathBuf> {
+    let primary = brain_root.join(id).join(".system_generated/logs/transcript.jsonl");
+    if primary.is_file() {
+        return Some(primary);
+    }
+    let legacy = brain_root.join(id).join("transcript.jsonl");
+    legacy.is_file().then_some(legacy)
+}
+
+#[cfg(test)]
+pub fn transcript_from_fd_target(target: &Path, brain_root: &Path) -> Option<PathBuf> {
+    let (id, _) = agy_fd_id_and_direct(target, brain_root)?;
+    resolve_brain_transcript(brain_root, &id)
 }
 
 pub(crate) fn discover_agy_by_fd(root_pid: i32, home: &Path) -> Option<PathBuf> {
@@ -139,12 +185,11 @@ fn resolve_fd_transcript(
     brain_root: &Path,
     subagents: &HashSet<String>,
 ) -> Option<(bool, PathBuf)> {
-    let transcript = transcript_from_fd_target(target, brain_root)?;
-    let comp = transcript.strip_prefix(brain_root).ok().and_then(|r| r.components().next());
-    if comp.is_some_and(|c| subagents.contains(c.as_os_str().to_string_lossy().as_ref())) {
+    let (id, direct) = agy_fd_id_and_direct(target, brain_root)?;
+    if subagents.contains(&id) {
         return None;
     }
-    let direct = target.file_name().is_some_and(|n| n.to_string_lossy().starts_with("transcript"));
+    let transcript = resolve_brain_transcript(brain_root, &id)?;
     Some((direct, transcript))
 }
 

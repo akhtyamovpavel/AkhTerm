@@ -208,6 +208,43 @@ fn empty_remote_shell_does_not_inherit_another_ssh_clients_agent() {
     assert!(!snap[&2].snapshot.has_data() && snap[&2].foreground_shell);
 }
 
+fn write_agy_presence_fd(env: &tests::MockRemoteEnv, pid: u32, conv_id: &str, context: u32) -> PathBuf {
+    let logs = env.home.join(format!(".gemini/antigravity-cli/brain/{conv_id}/.system_generated/logs"));
+    let presence = env.home.join(".gemini/antigravity-cli/presence");
+    fs::create_dir_all(&logs).unwrap();
+    fs::create_dir_all(&presence).unwrap();
+    let line = format!(r#"{{"type":"PLANNER_RESPONSE","input_tokens":{context},"cache_read_tokens":0,"output_tokens":0}}"#);
+    fs::write(logs.join("transcript.jsonl"), format!("{line}\n")).unwrap();
+    let lock = presence.join(format!("{conv_id}.lock"));
+    fs::write(&lock, b"").unwrap();
+    let proc_dir = env.add_proc(pid, "/opt/antigravity/agy\0-c\0", &env.home, &[]);
+    std::os::unix::fs::symlink(lock, proc_dir.join("fd/29")).unwrap();
+    proc_dir
+}
+
+fn link_agy_decoy_db(env: &tests::MockRemoteEnv, proc_dir: &Path, conv_id: &str) {
+    let conv_dir = env.home.join(".gemini/antigravity-cli/conversations");
+    fs::create_dir_all(&conv_dir).unwrap();
+    let decoy = conv_dir.join(format!("{conv_id}.db"));
+    fs::write(&decoy, b"").unwrap();
+    std::os::unix::fs::symlink(decoy, proc_dir.join("fd/16")).unwrap();
+}
+
+#[test]
+fn same_directory_agy_panes_resolve_via_presence_lock_fds() {
+    let env = tests::MockRemoteEnv::new("agy-presence-fds");
+    let p1 = write_agy_presence_fd(&env, 6201, "conv-alpha", 41_200);
+    let _p2 = write_agy_presence_fd(&env, 6202, "conv-beta", 132_500);
+    link_agy_decoy_db(&env, &p1, "conv-beta");
+    let panes = format!("s|1|1|6201|agy|{0}|0|work|%1\ns|1|0|6202|agy|{0}|0|work|%2\n", env.home.display());
+    fs::write(&env.tmux_panes_file, panes).unwrap();
+    let sched = RemoteTelemetryScheduler::default();
+    sched.sync_targets(&[tmux_target(1, "box", "s", "%1"), tmux_target(2, "box", "s", "%2")]);
+    refresh_mock(&sched, &env, Instant::now());
+    let snap = sched.snapshot();
+    assert_eq!((snap[&1].snapshot.context_tokens, snap[&2].snapshot.context_tokens), (41_200, 132_500));
+}
+
 #[test]
 fn same_directory_claude_panes_use_only_their_own_transcript() {
     let env = tests::MockRemoteEnv::new("claude-pane-fds");
