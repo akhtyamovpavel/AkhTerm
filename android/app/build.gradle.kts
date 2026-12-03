@@ -5,7 +5,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-val akhtermVersionName = providers.gradleProperty("akhtermVersionName").orElse("1.6.1").get()
+val akhtermVersionName = providers.gradleProperty("akhtermVersionName").orElse("1.6.2").get()
 val akhtermVersionCode = providers.gradleProperty("akhtermVersionCode")
     .map { it.toInt() }
     .orElse(computeVersionCode(akhtermVersionName))
