@@ -271,12 +271,26 @@ fn resolve_guard_pid(pane_id: Option<&str>) -> u64 {
     pane_id.and_then(parse_pane_id_num).unwrap_or(0)
 }
 
+fn apply_guard_outcome(pid: u64, reset: bool, outcome: Result<String, String>) -> CtlResponse {
+    match outcome {
+        Ok(msg) => {
+            if reset { sync_guard_badge(pid, None, None); }
+            else if let Some(warn) = msg.strip_prefix("warn:") { sync_guard_badge(pid, Some("⚠ Policy"), Some(warn)); }
+            ok_msg(msg)
+        }
+        Err(msg) => {
+            let badge = if msg.contains("[policy:") { "🛡 Guard" } else { "⚠ Guard" };
+            sync_guard_badge(pid, Some(badge), Some(&msg));
+            err_msg(msg)
+        }
+    }
+}
+
 fn handle_guard_check(pane_id: Option<&str>, tool: &str, target: Option<&str>, reset: bool, cost_check: bool) -> CtlResponse {
     let pid = resolve_guard_pid(pane_id);
-    match crate::loop_guard::evaluate_ctl_guard(pid, tool, target, reset, cost_check) {
-        Ok(msg) => { if reset { sync_guard_badge(pid, None, None); } ok_msg(msg) }
-        Err(msg) => { sync_guard_badge(pid, Some("⚠ Guard"), Some(&msg)); err_msg(msg) }
-    }
+    let ctx = app_state::with_app(|a| crate::policy_engine::collect_guard_context(a, pid))
+        .unwrap_or_else(|| crate::policy_engine::GuardContext { pane_id: pid, ..Default::default() });
+    apply_guard_outcome(pid, reset, crate::policy_engine::evaluate_policy_guard(&ctx, tool, target, reset, cost_check))
 }
 
 #[cfg(test)]

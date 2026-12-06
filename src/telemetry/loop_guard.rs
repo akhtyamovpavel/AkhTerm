@@ -130,15 +130,27 @@ fn check_cost_block(pane_id: u64, cost_check: bool) -> Result<(), String> {
     Ok(())
 }
 
+fn effective_limits(limit_ov: Option<u32>, secs_ov: Option<u64>) -> (u32, u64) {
+    let cfg = crate::budget_guard::current_config();
+    (limit_ov.unwrap_or(cfg.loop_burst_limit), secs_ov.unwrap_or(cfg.loop_throttle_secs))
+}
+
 pub fn evaluate_ctl_guard(
     pane_id: u64, tool: &str, target: Option<&str>, reset: bool, cost_check: bool,
+) -> Result<String, String> {
+    evaluate_ctl_guard_with_limits(pane_id, tool, target, reset, cost_check, None, None)
+}
+
+pub fn evaluate_ctl_guard_with_limits(
+    pane_id: u64, tool: &str, target: Option<&str>, reset: bool, cost_check: bool,
+    limit_ov: Option<u32>, secs_ov: Option<u64>,
 ) -> Result<String, String> {
     let cell = GLOBAL_TRACKER.get_or_init(|| Mutex::new(LoopGuardTracker::default()));
     let mut tracker = cell.lock().unwrap_or_else(|e| e.into_inner());
     if reset { return reset_guard_pane(&mut tracker, pane_id); }
     check_cost_block(pane_id, cost_check)?;
-    let cfg = crate::budget_guard::current_config();
-    let verdict = tracker.record_and_check(pane_id, tool, target.unwrap_or(""), Instant::now(), cfg.loop_burst_limit, cfg.loop_throttle_secs);
+    let (limit, secs) = effective_limits(limit_ov, secs_ov);
+    let verdict = tracker.record_and_check(pane_id, tool, target.unwrap_or(""), Instant::now(), limit, secs);
     format_guard_verdict(verdict)
 }
 

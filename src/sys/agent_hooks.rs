@@ -100,7 +100,16 @@ pub fn install_hooks(opts: &InstallOptions) -> Result<Vec<HookInstallOutcome>, S
     Ok(results)
 }
 
+pub fn claude_pre_tool_use_command(bin: &str) -> String {
+    format!(
+        "[ -n \"$AKHTERM_PANE_ID\" ] || exit 0; \"{bin}\" notify --pane \"$AKHTERM_PANE_ID\" --state working --title \"Claude Code\" --message \"Running tool\" || true; \"{bin}\" ctl guard-check --pane \"$AKHTERM_PANE_ID\" --stdin --cost-check; rc=$?; [ \"$rc\" -eq 2 ] && exit 2; exit 0"
+    )
+}
+
 fn claude_hook_command(bin: &str, state: &str, message: &str, desktop: bool) -> String {
+    if state == "working" {
+        return claude_pre_tool_use_command(bin);
+    }
     let flag = if desktop { " --desktop" } else { "" };
     format!(
         "[ -n \"$AKHTERM_PANE_ID\" ] && \"{bin}\" notify --pane \"$AKHTERM_PANE_ID\" --state {state} --title \"Claude Code\" --message \"{message}\"{flag} || true"

@@ -12,6 +12,12 @@ pub(crate) mod port_radar;
 pub(crate) mod budget_guard;
 #[path = "telemetry/loop_guard.rs"]
 pub(crate) mod loop_guard;
+#[path = "telemetry/policy_config.rs"]
+pub(crate) mod policy_config;
+#[path = "telemetry/policy_gates.rs"]
+pub(crate) mod policy_gates;
+#[path = "telemetry/policy_engine.rs"]
+pub(crate) mod policy_engine;
 #[path = "ui/ports_ui.rs"]
 pub(crate) mod ports_ui;
 #[path = "terminal/gutter_ticks.rs"]

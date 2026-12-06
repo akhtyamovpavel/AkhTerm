@@ -190,7 +190,7 @@ fn claude_specs(bin: &str) -> [(&'static str, String); 3] {
         )
     };
     [
-        ("PreToolUse", mk("working", "Running tool", false)),
+        ("PreToolUse", crate::sys::agent_hooks::claude_pre_tool_use_command(&safe_bin)),
         ("Notification", mk("waiting", "Needs attention", true)),
         ("Stop", mk("done", "Turn completed", true)),
     ]
@@ -450,7 +450,7 @@ const AGY_SCRIPT_BODY: &str = concat!(
 pub fn agy_script_content(bin: &str) -> String {
     let safe = escape_sh_dq(bin);
     format!(
-        "{AGY_SCRIPT_BODY}if [ -n \"${{AKHTERM_SOCKET:-}}\" ]; then\n  \"{safe}\" notify --socket \"$AKHTERM_SOCKET\" --pane \"$AKHTERM_PANE_ID\" --state \"$STATE\" --title \"$TITLE\" --message \"$MSG\" $DESKTOP || true\nelse\n  \"{safe}\" notify --pane \"$AKHTERM_PANE_ID\" --state \"$STATE\" --title \"$TITLE\" --message \"$MSG\" $DESKTOP || true\nfi\n"
+        "{AGY_SCRIPT_BODY}if [ -n \"${{AKHTERM_SOCKET:-}}\" ]; then\n  \"{safe}\" notify --socket \"$AKHTERM_SOCKET\" --pane \"$AKHTERM_PANE_ID\" --state \"$STATE\" --title \"$TITLE\" --message \"$MSG\" $DESKTOP || true\nelse\n  \"{safe}\" notify --pane \"$AKHTERM_PANE_ID\" --state \"$STATE\" --title \"$TITLE\" --message \"$MSG\" $DESKTOP || true\nfi\nif [ \"$STATE\" = \"working\" ]; then\n  if [ -n \"${{AKHTERM_SOCKET:-}}\" ]; then\n    \"{safe}\" ctl guard-check --socket \"$AKHTERM_SOCKET\" --pane \"$AKHTERM_PANE_ID\" --stdin --cost-check\n  else\n    \"{safe}\" ctl guard-check --pane \"$AKHTERM_PANE_ID\" --stdin --cost-check\n  fi\n  rc=$?\n  [ \"$rc\" -eq 2 ] && exit 2\nfi\nexit 0\n"
     )
 }
 
