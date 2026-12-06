@@ -54,6 +54,7 @@ pub fn encode_v2_request(req: &CtlRequest) -> JsonVal {
         CtlRequest::GuardCheck { pane_id, tool, target, reset, cost_check } => {
             encode_guard_check(pane_id, tool, target, *reset, *cost_check)
         }
+        CtlRequest::Policy { action, pane_id, secs } => encode_policy(action, pane_id, *secs),
         _ => JsonVal::Null,
     }
 }
@@ -153,6 +154,7 @@ pub fn decode_v2_request(cmd: &str, val: &JsonVal) -> Option<Result<CtlRequest, 
         "set_badge" | "set-badge" => Some(decode_set_badge(val)),
         "preview" => Some(decode_preview(val)),
         "guard_check" | "guard-check" | "pre-tool-use" => Some(decode_guard_check(val)),
+        "policy" => Some(decode_policy(val)),
         _ => None,
     }
 }
@@ -169,6 +171,23 @@ fn decode_guard_check(val: &JsonVal) -> Result<CtlRequest, String> {
     Ok(CtlRequest::GuardCheck {
         pane_id: opt_str(val, "pane_id"), tool: opt_str(val, "tool").unwrap_or_else(|| "tool".into()),
         target: opt_str(val, "target"), reset: flag_bool(val, "reset"), cost_check: flag_bool(val, "cost_check"),
+    })
+}
+
+fn encode_policy(action: &str, pane_id: &Option<String>, secs: u64) -> JsonVal {
+    JsonVal::Object(vec![
+        ("cmd".into(), j_str("policy")),
+        ("action".into(), j_str(action)),
+        ("pane_id".into(), j_opt_str(pane_id)),
+        ("secs".into(), JsonVal::Number(secs.to_string())),
+    ])
+}
+
+fn decode_policy(val: &JsonVal) -> Result<CtlRequest, String> {
+    Ok(CtlRequest::Policy {
+        action: opt_str(val, "action").unwrap_or_else(|| "status".into()),
+        pane_id: opt_str(val, "pane_id"),
+        secs: val.get("secs").and_then(JsonVal::as_u64).unwrap_or(120),
     })
 }
 

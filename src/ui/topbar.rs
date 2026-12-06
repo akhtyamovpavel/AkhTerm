@@ -229,6 +229,7 @@ fn pack_right_menus(
     );
     app_state::connect_click(prefs_btn, on_settings_clicked, ptr::null_mut());
     let handoff_btn = add_end_button(topbar, text::i18n_text::handoff(), Some(text::i18n_text::handoff_tip()));
+    crate::hypervisor_hud::install_topbar_pill(topbar);
     let agents_btn = add_end_button(topbar, text::i18n_text::agents(), None);
     let swarm_btn = add_end_button(topbar, text::swarm_btn(), Some(text::swarm_tip()));
     app_state::connect_click(swarm_btn, on_swarm_open, ptr::null_mut());
@@ -732,6 +733,7 @@ fn refresh_localized_subwidgets(app: &AppState) {
     app.ports_menu.refresh_locale();
     app.remote_menu.sync_state();
     app.sys_monitor.refresh_locale();
+    crate::hypervisor_hud::sync_topbar_pill();
 }
 
 fn sync_localized_chrome() {
@@ -826,6 +828,7 @@ fn apply_toolbar_sensitivity(btns: [*mut GtkWidget; 3], flags: (bool, bool)) {
 }
 
 pub fn refresh_ui() {
+    crate::hypervisor_hud::sync_topbar_pill();
     let plan = APP.with(|cell| {
         let Ok(borrow) = cell.try_borrow() else {
             return None;

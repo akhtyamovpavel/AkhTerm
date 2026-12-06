@@ -61,6 +61,7 @@ fn dispatch_pane_ops(req: CtlRequest) -> CtlResponse {
         CtlRequest::SetBadge { pane_id, text } => handle_set_badge(&pane_id, text),
         CtlRequest::Preview { pane_id, path, content, title } => handle_preview(pane_id.as_deref(), path, content, title),
         CtlRequest::GuardCheck { pane_id, tool, target, reset, cost_check } => handle_guard_check(pane_id.as_deref(), &tool, target.as_deref(), reset, cost_check),
+        CtlRequest::Policy { action, pane_id, secs } => handle_policy_req(&action, pane_id.as_deref(), secs),
         _ => err_msg("unsupported v2 request"),
     }
 }
@@ -283,6 +284,14 @@ fn apply_guard_outcome(pid: u64, reset: bool, outcome: Result<String, String>) -
             sync_guard_badge(pid, Some(badge), Some(&msg));
             err_msg(msg)
         }
+    }
+}
+
+fn handle_policy_req(action: &str, pane_id: Option<&str>, secs: u64) -> CtlResponse {
+    let pid = pane_id.and_then(|p| Some(resolve_guard_pid(Some(p))).filter(|&n| n > 0));
+    match crate::policy_report::handle_policy_ctl(action, pid, secs) {
+        Ok(msg) => { crate::hypervisor_hud::sync_topbar_pill(); ok_msg(msg) }
+        Err(msg) => err_msg(msg),
     }
 }
 

@@ -19,6 +19,8 @@ pub fn dispatch_v2_bridge(req: V2BridgeRequest) -> RemoteBridgeResponse {
         V2BridgeRequest::PaneDiff { pane_id } => handle_v2_pane_diff(&pane_id),
         V2BridgeRequest::PaneCheckpoints { pane_id } => handle_v2_checkpoints(&pane_id),
         V2BridgeRequest::UndoCheckpoint { pane_id } => handle_v2_undo_checkpoint(&pane_id),
+        V2BridgeRequest::PolicyStatus => crate::policy_report::handle_v2_policy_status(),
+        V2BridgeRequest::PolicyOverride { pane_id, secs } => crate::policy_report::handle_v2_policy_override(&pane_id, secs),
     }
 }
 
