@@ -20,6 +20,10 @@ pub(crate) mod policy_gates;
 pub(crate) mod policy_engine;
 #[path = "telemetry/autopilot.rs"]
 pub(crate) mod autopilot;
+#[path = "telemetry/policy_report.rs"]
+pub(crate) mod policy_report;
+#[path = "ui/hypervisor_hud.rs"]
+pub(crate) mod hypervisor_hud;
 #[path = "ui/ports_ui.rs"]
 pub(crate) mod ports_ui;
 #[path = "terminal/gutter_ticks.rs"]

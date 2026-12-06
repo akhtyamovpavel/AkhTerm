@@ -31,10 +31,12 @@ pub enum V2BridgeRequest {
     PaneDiff { pane_id: String },
     PaneCheckpoints { pane_id: String },
     UndoCheckpoint { pane_id: String },
+    PolicyStatus,
+    PolicyOverride { pane_id: String, secs: u64 },
 }
 
 pub(crate) fn capability_list() -> Vec<JsonVal> {
-    ["sse_replay", "token_scopes", "tailscale_qr", "dispatch", "broadcast", "pane_diff", "checkpoints"]
+    ["sse_replay", "token_scopes", "tailscale_qr", "dispatch", "broadcast", "pane_diff", "checkpoints", "policy_hypervisor"]
         .iter().map(|s| JsonVal::Str((*s).into())).collect()
 }
 
@@ -63,7 +65,7 @@ pub fn parse_pair_scope(val: &JsonVal) -> TokenScope {
 
 pub fn check_token_scope(scope: TokenScope, method: &str, path: &str) -> Result<(), HttpResponse> {
     let need = if method == "GET" || path == "/api/v1/unpair" { TokenScope::ReadOnly }
-        else if path.ends_with("/approve") || path.ends_with("/focus") { TokenScope::Approve }
+        else if path.ends_with("/approve") || path.ends_with("/focus") || path == "/api/v2/policy/override" { TokenScope::Approve }
         else { TokenScope::Full };
     if scope >= need { Ok(()) } else { Err(HttpResponse::error(403, "Forbidden", "insufficient token scope")) }
 }
@@ -117,9 +119,25 @@ fn parse_v2_pane_route(req: &HttpRequest, rest: &str) -> Result<RemoteBridgeRequ
     Ok(RemoteBridgeRequest::V2(v2))
 }
 
+fn parse_policy_override(req: &HttpRequest) -> Result<RemoteBridgeRequest, HttpResponse> {
+    let val = parse_json_body(req)?;
+    let pid = val.get("pane_id").and_then(|v| match v {
+        JsonVal::Str(s) => Some(s.clone()),
+        JsonVal::Number(n) => Some(n.clone()),
+        _ => None,
+    }).unwrap_or_default();
+    if pid.is_empty() || !pid.chars().all(|c| c.is_ascii_digit()) {
+        return Err(bad_req("invalid pane_id"));
+    }
+    let secs = val.get("secs").and_then(JsonVal::as_u64).unwrap_or(120);
+    Ok(RemoteBridgeRequest::V2(V2BridgeRequest::PolicyOverride { pane_id: pid, secs }))
+}
+
 pub fn parse_v2_bridge_request(req: &HttpRequest) -> Option<Result<RemoteBridgeRequest, HttpResponse>> {
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/v2/status") => Some(Ok(RemoteBridgeRequest::V2(V2BridgeRequest::Status))),
+        ("GET", "/api/v2/policy/status") => Some(Ok(RemoteBridgeRequest::V2(V2BridgeRequest::PolicyStatus))),
+        ("POST", "/api/v2/policy/override") => Some(parse_policy_override(req)),
         ("POST", "/api/v2/dispatch") => Some(parse_dispatch(req)),
         ("POST", "/api/v2/broadcast") => Some(parse_json_body(req).and_then(|v| {
             let prompt = parse_prompt(&v)?;

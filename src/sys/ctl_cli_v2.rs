@@ -52,6 +52,7 @@ fn parse_v2_extra(
         "set-badge" | "set_badge" => Some(parse_set_badge(args, sock, env_pane)),
         "preview" => Some(parse_preview(args, sock, env_pane, cwd, read_stdin)),
         "guard-check" | "guard_check" | "pre-tool-use" => Some(parse_guard_check(args, sock, env_pane, read_stdin)),
+        "policy" => Some(parse_policy(args, sock, env_pane)),
         _ => None,
     }
 }
@@ -240,6 +241,16 @@ fn parse_guard_check(
     let json_output = flag_has(&t, "--json");
     let request = CtlRequest::GuardCheck { pane_id, tool, target, reset: flag_has(&t, "--reset"), cost_check: flag_has(&t, "--cost-check") };
     Ok(CliCommand::Request { socket: t.sock, request, json_output })
+}
+
+fn parse_policy(args: &[String], sock: Option<PathBuf>, env_pane: Option<&str>) -> Result<CliCommand, String> {
+    let mut t = split_tokens(args, sock, &["--pane", "--secs", "--json"])?;
+    let json_output = flag_has(&t, "--json");
+    let raw_action = if !t.pos.is_empty() { t.pos.remove(0) } else { "status".into() };
+    let action = if json_output && raw_action == "status" { "json".into() } else { raw_action };
+    let pane_id = take_pane(&mut t, env_pane);
+    let secs = flag_val(&t, "--secs").and_then(|v| v.parse::<u64>().ok()).unwrap_or(120);
+    Ok(CliCommand::Request { socket: t.sock, request: CtlRequest::Policy { action, pane_id, secs }, json_output })
 }
 
 pub fn exit_code_for_error(msg: &str) -> Option<std::process::ExitCode> {

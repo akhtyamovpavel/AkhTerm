@@ -303,6 +303,7 @@ fn execute_palette_tool_action(action: palette::PaletteAction) {
         palette::PaletteAction::OpenRemoteMenu => open_remote_menu_for_app(),
         palette::PaletteAction::HandOffAgent(code) => crate::agent_handoff::trigger_handoff_by_code(code),
         palette::PaletteAction::MigrateAgent(code) => crate::session_migrate::trigger_migrate_by_code(code),
+        palette::PaletteAction::OpenHypervisorHud => crate::hypervisor_hud::open_hud_popover(),
         other => dispatch_other_palette_action(other),
     }
 }

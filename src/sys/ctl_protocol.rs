@@ -70,6 +70,7 @@ pub enum CtlRequest {
     SetBadge { pane_id: String, text: Option<String> },
     Preview { pane_id: Option<String>, path: Option<String>, content: Option<String>, title: Option<String> },
     GuardCheck { pane_id: Option<String>, tool: String, target: Option<String>, reset: bool, cost_check: bool },
+    Policy { action: String, pane_id: Option<String>, secs: u64 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
