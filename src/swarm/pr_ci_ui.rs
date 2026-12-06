@@ -120,8 +120,7 @@ extern "C" fn on_ci_log_ready_idle(_data: *mut c_void) -> c_int {
     0
 }
 
-fn spawn_ci_log_fetch(repo_root: String, pr: PrCiInfo) {
-    let sid = app_state::active_session_id();
+pub fn inject_failed_ci_for_session(sid: usize, repo_root: String, pr: PrCiInfo) {
     let locale = i18n::current_locale();
     app_state::set_footer_message(&format!("⏳ PR #{} CI…", pr.number));
     std::thread::spawn(move || {
@@ -133,6 +132,10 @@ fn spawn_ci_log_fetch(repo_root: String, pr: PrCiInfo) {
         }
         unsafe { g_idle_add(on_ci_log_ready_idle, ptr::null_mut()) };
     });
+}
+
+fn spawn_ci_log_fetch(repo_root: String, pr: PrCiInfo) {
+    inject_failed_ci_for_session(app_state::active_session_id(), repo_root, pr);
 }
 
 extern "C" fn on_inject_ci_log_clicked(_btn: *mut GtkWidget, _data: *mut c_void) {

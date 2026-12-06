@@ -1423,6 +1423,7 @@ fn tick_radar_app(app: &mut AppState) {
             pane_radar::sync_and_settle_session(s, now, s.id == active, app.win, win_active);
         }
     }
+    crate::autopilot::tick_app_autopilot(app, now);
     if !box_snap.gpu_lines.is_empty() {
         set_label_text(app.box_gpu_label, &box_snap.gpu_lines.join("\n"));
     }

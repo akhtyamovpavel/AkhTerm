@@ -290,6 +290,43 @@ fn read_or_report_source(locale: UiLocale) -> Option<ActiveMigrateSource> {
     }
 }
 
+fn target_from_agent_name(agent: &str) -> MigrateTarget {
+    match agent.to_ascii_lowercase().as_str() {
+        "claude" => MigrateTarget::Claude,
+        "codex" => MigrateTarget::Codex,
+        "opencode" => MigrateTarget::OpenCode,
+        _ => MigrateTarget::Agy,
+    }
+}
+
+fn pane_auto_pack_input(
+    s: &crate::session::TermSession, p: &crate::pane_registry::PaneRecord,
+    cwd: &Path, briefs_dir: Option<&Path>, locale: UiLocale, target: MigrateTarget,
+) -> MigrationPackInput {
+    let agent = p.effective_agent();
+    let vte_tail = if p.vte.is_null() { String::new() } else { extract_vte_text(p.vte) };
+    let (git_branch, git_diff_stat) = collect_git_context(cwd);
+    let active_brief = find_active_brief(cwd, &vte_tail, briefs_dir);
+    let digest = p.telemetry.tailer.path.as_deref().and_then(|tp| extract_transcript_digest(tp, &agent));
+    let snap = p.telemetry.snapshot();
+    MigrationPackInput {
+        parent_sid: s.id, session_title: s.title.clone(), source_agent: agent,
+        target_label: target.label().to_owned(), source_ctx_tokens: snap.context_tokens,
+        cwd: cwd.to_string_lossy().into_owned(), git_branch, git_diff_stat, active_brief,
+        health: ContextHealth::from_snapshot(snap), digest, terminal_tail: vte_tail, locale,
+    }
+}
+
+pub fn stage_pane_auto_checkpoint(
+    s: &crate::session::TermSession, p: &crate::pane_registry::PaneRecord,
+    cwd: &Path, briefs_dir: Option<&Path>, locale: UiLocale,
+) -> Option<PathBuf> {
+    let agent = p.effective_agent();
+    let target = target_from_agent_name(&agent);
+    let pack = build_migration_checkpoint(&pane_auto_pack_input(s, p, cwd, briefs_dir, locale, target));
+    stage_migration_checkpoint(&migrations_dir(), &agent, target, &pack, current_unix_secs()).ok()
+}
+
 pub fn execute_migration(target: MigrateTarget, placement: MigratePlacement) -> Option<usize> {
     let locale = current_locale();
     let src = read_or_report_source(locale)?;
