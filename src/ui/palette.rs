@@ -118,6 +118,7 @@ pub enum PaletteAction {
     CopyCommandOutput,
     SendFailedToAgent,
     HandOffAgent(usize),
+    MigrateAgent(usize),
     InstallAgentHooks,
     OpenRemoteMenu,
     ToggleCastRecording,
@@ -532,6 +533,7 @@ fn push_v1_command_items(out: &mut Vec<PaletteItem>, locale: UiLocale) {
     out.push(make_check_updates_item(locale));
     crate::cmd_marks::push_palette_items(out, locale);
     out.extend(crate::agent_handoff::build_palette_handoff_items(locale));
+    out.extend(crate::session_migrate::build_palette_migrate_items(locale));
 }
 
 pub fn collect_items_for_locale(src: &PaletteSource<'_>, locale: UiLocale) -> Vec<PaletteItem> {
