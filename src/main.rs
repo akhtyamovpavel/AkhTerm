@@ -38,6 +38,10 @@ pub(crate) mod sync_input;
 pub(crate) mod pr_ci;
 #[path = "swarm/pr_ci_ui.rs"]
 pub(crate) mod pr_ci_ui;
+#[path = "swarm/migrate_extract.rs"]
+pub(crate) mod migrate_extract;
+#[path = "swarm/session_migrate.rs"]
+pub(crate) mod session_migrate;
 #[path = "sys/color_presets.rs"]
 pub(crate) mod color_presets;
 #[path = "sys/custom_actions.rs"]

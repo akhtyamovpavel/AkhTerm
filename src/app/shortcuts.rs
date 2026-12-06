@@ -230,11 +230,12 @@ fn dispatch_tab_action_key(keyval: c_uint, keycode: u16) -> bool {
 }
 
 fn dispatch_workspace_shortcut(keyval: c_uint, state: c_uint, keycode: u16) -> bool {
-    let handlers: [(fn(c_uint, c_uint, u16) -> bool, fn()); 4] = [
+    let handlers: [(fn(c_uint, c_uint, u16) -> bool, fn()); 5] = [
         (crate::task_dispatch::is_dispatch_shortcut, crate::task_dispatch::open_for_app),
         (crate::swarm_view::is_swarm_shortcut, topbar::toggle_swarm_view),
         (crate::diff_review::is_diff_review_shortcut, crate::diff_review::open_for_active),
         (crate::sync_input::is_sync_input_shortcut, crate::sync_input::toggle_for_active),
+        (crate::session_migrate::is_migrate_shortcut, crate::session_migrate::open_for_active),
     ];
     if let Some((_, run)) = handlers.iter().find(|(pred, _)| pred(keyval, state, keycode)) {
         run();
@@ -301,6 +302,7 @@ fn execute_palette_tool_action(action: palette::PaletteAction) {
         palette::PaletteAction::OpenPortsMenu => crate::ports_ui::open_ports_popover_for_app(),
         palette::PaletteAction::OpenRemoteMenu => open_remote_menu_for_app(),
         palette::PaletteAction::HandOffAgent(code) => crate::agent_handoff::trigger_handoff_by_code(code),
+        palette::PaletteAction::MigrateAgent(code) => crate::session_migrate::trigger_migrate_by_code(code),
         other => dispatch_other_palette_action(other),
     }
 }
