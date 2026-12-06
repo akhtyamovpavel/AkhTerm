@@ -290,11 +290,12 @@ fn build_alert_event(seq: u64, pane: &RemotePaneSummary, desktop_focused: bool, 
     let word = match pane.state.as_str() { "waiting" => "Needs Approval", "error" => "Error", _ => "Done" };
     let body = pane.approval_snippet.clone().or_else(|| pane.preview_lines.last().cloned())
         .unwrap_or_else(|| pane.tab_title.clone());
+    let escalated = crate::autopilot::should_escalate_pane_alert(&pane.pane_id, &pane.state);
     AlertEvent {
         event_id: format!("evt-{seq}"), pane_id: pane.pane_id.clone(), tab_title: pane.tab_title.clone(),
         agent: pane.agent.clone(), repo_name: pane.repo_name.clone(), state: pane.state.clone(),
         title: format!("{} · {word}", pane.agent), body, approval_kind: pane.approval_kind,
-        desktop_focused, should_notify: !(mute && desktop_focused),
+        desktop_focused, should_notify: escalated && !(mute && desktop_focused),
     }
 }
 

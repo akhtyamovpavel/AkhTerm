@@ -18,6 +18,8 @@ pub(crate) mod policy_config;
 pub(crate) mod policy_gates;
 #[path = "telemetry/policy_engine.rs"]
 pub(crate) mod policy_engine;
+#[path = "telemetry/autopilot.rs"]
+pub(crate) mod autopilot;
 #[path = "ui/ports_ui.rs"]
 pub(crate) mod ports_ui;
 #[path = "terminal/gutter_ticks.rs"]

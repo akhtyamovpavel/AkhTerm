@@ -29,12 +29,32 @@ pub struct LeaseGateConfig {
     pub ttl_secs: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AutopilotConfig {
+    pub auto_ci_fix: bool,
+    pub auto_checkpoint_rot: bool,
+    pub escalation_only_human: bool,
+    pub cooldown_secs: u64,
+}
+
+impl Default for AutopilotConfig {
+    fn default() -> Self {
+        Self {
+            auto_ci_fix: false,
+            auto_checkpoint_rot: false,
+            escalation_only_human: false,
+            cooldown_secs: 300,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PolicyConfig {
     pub mode: PolicyMode,
     pub source_path: Option<PathBuf>,
     pub mi: MiGateConfig,
     pub leases: LeaseGateConfig,
+    pub autopilot: AutopilotConfig,
     pub deny_commands: Vec<String>,
     pub loop_burst_limit: Option<u32>,
     pub loop_throttle_secs: Option<u64>,
@@ -71,6 +91,7 @@ impl PolicyConfig {
                 extensions: default_code_extensions(),
             },
             leases: LeaseGateConfig { enabled: true, ttl_secs: DEFAULT_LEASE_TTL_SECS },
+            autopilot: AutopilotConfig::default(),
             deny_commands: default_deny_commands(),
             loop_burst_limit: None,
             loop_throttle_secs: None,
@@ -222,11 +243,22 @@ fn apply_loops_key(cfg: &mut PolicyConfig, key: &str, val: &str) {
     }
 }
 
+fn apply_autopilot_key(cfg: &mut PolicyConfig, key: &str, val: &str) {
+    match key {
+        "auto_ci_fix" => if let Some(b) = parse_bool(val) { cfg.autopilot.auto_ci_fix = b; },
+        "auto_checkpoint_rot" => if let Some(b) = parse_bool(val) { cfg.autopilot.auto_checkpoint_rot = b; },
+        "escalation_only_human" => if let Some(b) = parse_bool(val) { cfg.autopilot.escalation_only_human = b; },
+        "cooldown_secs" => if let Ok(v) = val.trim().parse::<u64>() { cfg.autopilot.cooldown_secs = v.clamp(15, 3600); },
+        _ => {}
+    }
+}
+
 fn apply_kv(cfg: &mut PolicyConfig, section: &str, key: &str, val: &str) {
     match section {
         "" => apply_root_key(cfg, key, val),
         "mi" => apply_mi_key(cfg, key, val),
         "leases" => apply_leases_key(cfg, key, val),
+        "autopilot" => apply_autopilot_key(cfg, key, val),
         "commands" => apply_commands_key(cfg, key, val),
         "loops" => apply_loops_key(cfg, key, val),
         _ => {}
