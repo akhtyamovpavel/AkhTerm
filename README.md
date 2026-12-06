@@ -17,6 +17,12 @@ AkhTerm is a native Linux terminal built with **Rust**, **GTK 3**, and **VTE 2.9
 
 ## Key Features
 
+### Ring-0 Agent Hypervisor (v2.0.0)
+- **Runtime Constitution (`.akhterm-policy.toml`):** Repository-level `PreToolUse` enforcement plane evaluated in-process over the local Unix socket (`0600`) across Claude Code, AGY, and Codex. Combines **File-Lease Enforcement** (blocks concurrent edits to files held by another live agent pane), **MI Quality Gate** (blocks edits when Maintainability Index drops below threshold), and **Command Denylist** (blocks dangerous shell patterns such as `rm -rf`, `git push --force`, `curl | sh`). Defaults to `enforce` when `.akhterm-policy.toml` is present and `warn` when absent, with timed per-pane overrides.
+- **Cross-Vendor Live Session Migration (`Ctrl+Shift+M`):** Teleport an active session between `AGY`, `Claude Code`, `Codex`, and `OpenCode` without losing context. Compiles a deterministic handoff checkpoint directly from the live `transcript.jsonl` (recent user/assistant turns, modified files, git status/branch, and working directory) and boots the target vendor pre-loaded with the checkpoint.
+- **Zero-Babysitting Loop & Escalation Filter (`[autopilot]`):** Opt-in autopilot rules in `.akhterm-policy.toml` that automatically stage a context-rot checkpoint (`auto_checkpoint_pct`) and inject failed PR CI logs (`auto_inject_ci_logs`) with per-pane cooldown deduplication. Separates `HandledByHypervisor` events from `NeedsHuman` alerts so desktop and mobile notifications only fire when human intervention is actually needed.
+- **Hypervisor HUD (`🛡`), `akhterm-ctl policy` & Remote API v2:** Live `🛡` topbar pill and popover showing active policy gates, file leases, autopilot/migration counters, audit trail, and 1-click pane overrides (`Override active pane (2m)` / `Migrate`). Inspect or override policies from the shell via `akhterm ctl policy status|leases|audit|override --pane <id> --secs <n>` or remotely over `GET /api/v2/policy/status` (`ReadOnly`) and `POST /api/v2/policy/override` (`Approve`).
+
 ### Multi-Agent Swarm & Git Worktrees
 - **Task Dispatch (`Ctrl+Shift+N`):** Fan out a multi-line prompt, local `.md` brief, or GitHub Issue across multiple CLI agents (`Codex`, `Claude Code`, `OpenCode`, `AGY`, `DeepSeek`, `Kimi`), automatically creating an isolated sibling `git worktree` (`wt/<slug>`) per agent.
 - **Swarm Dashboard (`Ctrl+Shift+S`):** Overview grid of all active agent panes with ANSI-stripped output previews, 1-click **Quick Approve**, direct pane focus jump, and targeted multi-pane prompt **Broadcast** (`Escape` returns to your previous terminal).
@@ -68,6 +74,7 @@ AkhTerm is a native Linux terminal built with **Rust**, **GTK 3**, and **VTE 2.9
 
 | Shortcut | Action |
 | --- | --- |
+| `Ctrl+Shift+M` | **Migrate Session** across vendors (`AGY` / `Claude Code` / `Codex` / `OpenCode`) via deterministic checkpoint |
 | `Ctrl+Shift+N` | Open multi-agent **Task Dispatch** across isolated `git worktree` branches |
 | `Ctrl+Shift+S` | Toggle **Swarm Dashboard** (`Escape` returns to terminal) |
 | `Ctrl+Shift+U` | Jump to the next pane waiting for approval or holding unread output |
@@ -97,7 +104,7 @@ Prebuilt `.deb`, `.rpm`, and portable Linux `.tar.gz` archives are attached to [
 Tested on Ubuntu 24.04 and 26.04 (`amd64`):
 
 ```sh
-sudo apt install ./akhterm_1.6.2-1_amd64.deb
+sudo apt install ./akhterm_2.0.0-1_amd64.deb
 ```
 
 Launch **AkhTerm** from your application menu or run `akhterm` (`akhterm --version` prints version and build metadata). Remove with `sudo apt remove akhterm` (your configuration and saved state in `~` are preserved). See [.github/workflows/build-deb.yml](.github/workflows/build-deb.yml) and [.github/workflows/release.yml](.github/workflows/release.yml).
@@ -107,14 +114,14 @@ Launch **AkhTerm** from your application menu or run `akhterm` (`akhterm --versi
 Tested on Fedora 41 and 42 (`x86_64`), including KDE Breeze GTK 3 and icon packages:
 
 ```sh
-sudo dnf install ./akhterm-1.6.2-1.x86_64.rpm
+sudo dnf install ./akhterm-2.0.0-1.x86_64.rpm
 ```
 
 Launch **AkhTerm** from your application menu or run `akhterm`. Remove with `sudo dnf remove akhterm`. See [.github/workflows/build-rpm.yml](.github/workflows/build-rpm.yml).
 
 ### Portable Linux Tarball (`.tar.gz`)
 
-Extract `akhterm_1.6.2_linux_x86_64.tar.gz` to a user-writable directory (such as `~/.local/bin`) to run `akhterm` without root privileges and receive one-click atomic in-app self-updates.
+Extract `akhterm_2.0.0_linux_x86_64.tar.gz` to a user-writable directory (such as `~/.local/bin`) to run `akhterm` without root privileges and receive one-click atomic in-app self-updates.
 
 AkhTerm runs natively under **Wayland** and **X11** on **GNOME** and **KDE Plasma** (`StartupWMClass=AkhTerm` in `org.akhterm.AkhTerm.desktop`).
 
