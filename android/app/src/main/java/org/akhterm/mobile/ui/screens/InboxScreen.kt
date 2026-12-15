@@ -25,12 +25,15 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,16 +51,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -71,6 +77,7 @@ import org.akhterm.mobile.data.model.RemotePaneSummary
 import org.akhterm.mobile.data.repository.RemoteRepository
 import org.akhterm.mobile.domain.InboxGrouping
 import org.akhterm.mobile.domain.InboxSectionKind
+import org.akhterm.mobile.domain.InboxSortMode
 import org.akhterm.mobile.domain.TerminalDisplayItem
 import org.akhterm.mobile.domain.TerminalLineFormatter
 import org.akhterm.mobile.ui.components.ConnectionStatusInline
@@ -78,7 +85,10 @@ import org.akhterm.mobile.ui.components.PaneStateInline
 import org.akhterm.mobile.ui.components.TopBarActionButton
 import org.akhterm.mobile.ui.components.ZincCompactActionButton
 import org.akhterm.mobile.ui.components.ZincPrimaryButton
+import org.akhterm.mobile.ui.components.ZincSecondaryButton
+import org.akhterm.mobile.ui.components.ZincSegmentedTabs
 import org.akhterm.mobile.ui.components.formatElapsed
+import org.akhterm.mobile.ui.components.formatLastActivity
 import org.akhterm.mobile.ui.theme.LocalAkhTermColors
 import org.akhterm.mobile.ui.theme.TerminalMonoStyle
 
@@ -102,6 +112,11 @@ fun InboxScreen(
 
     var isRefreshing by remember { mutableStateOf(false) }
     var busyPaneId by remember { mutableStateOf<String?>(null) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var sortModeName by rememberSaveable { mutableStateOf(InboxSortMode.RECENT.name) }
+    val sortMode = remember(sortModeName) {
+        runCatching { InboxSortMode.valueOf(sortModeName) }.getOrDefault(InboxSortMode.RECENT)
+    }
 
     var hasNotificationPermission by remember {
         mutableStateOf(
@@ -121,9 +136,17 @@ fun InboxScreen(
         hasNotificationPermission = granted
     }
 
-    val sections = remember(status) {
-        InboxGrouping.groupPanes(status?.panes.orEmpty())
+    val allPanes = status?.panes.orEmpty()
+    val filteredPanes = remember(allPanes, searchQuery) {
+        InboxGrouping.filterPanes(allPanes, searchQuery)
     }
+    val recentPanes = remember(filteredPanes) {
+        InboxGrouping.sortByRecentActivity(filteredPanes)
+    }
+    val sections = remember(filteredPanes) {
+        InboxGrouping.groupPanes(filteredPanes)
+    }
+    val nowSecs = remember(status) { System.currentTimeMillis() / 1000L }
 
     fun triggerRefresh() {
         scope.launch {
@@ -195,6 +218,37 @@ fun InboxScreen(
                     }
                 }
                 HorizontalDivider(thickness = 1.dp, color = colors.border)
+
+                // Persistent search & sort dock (keeps keyboard focus intact across live SSE updates)
+                if (allPanes.isNotEmpty() || searchQuery.isNotBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        InboxSearchBar(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it },
+                            onClear = { searchQuery = "" },
+                        )
+                        ZincSegmentedTabs(
+                            labels = listOf(
+                                stringResource(R.string.inbox_sort_recent),
+                                stringResource(R.string.inbox_sort_by_state),
+                            ),
+                            selectedIndex = if (sortMode == InboxSortMode.RECENT) 0 else 1,
+                            onSelect = { idx ->
+                                sortModeName = if (idx == 0) {
+                                    InboxSortMode.RECENT.name
+                                } else {
+                                    InboxSortMode.BY_STATE.name
+                                }
+                            },
+                        )
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = colors.border)
+                }
             }
         },
     ) { padding ->
@@ -207,8 +261,8 @@ fun InboxScreen(
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
                     item(key = "notif_banner") {
@@ -266,74 +320,126 @@ fun InboxScreen(
                     }
                 }
 
-                if (sections.isEmpty()) {
-                    item(key = "empty_state") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 48.dp, start = 16.dp, end = 16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Box(
+                when {
+                    allPanes.isEmpty() -> {
+                        item(key = "empty_state") {
+                            Column(
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(colors.surfaceElevated)
-                                    .border(1.dp, colors.border, RoundedCornerShape(12.dp)),
-                                contentAlignment = Alignment.Center,
+                                    .fillMaxWidth()
+                                    .padding(top = 48.dp, start = 16.dp, end = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Terminal,
-                                    contentDescription = null,
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(22.dp),
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(colors.surfaceElevated)
+                                        .border(1.dp, colors.border, RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Terminal,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(R.string.inbox_empty_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = colors.textPrimary,
+                                )
+                                Text(
+                                    text = stringResource(R.string.inbox_empty_body),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.textSecondary,
                                 )
                             }
-                            Text(
-                                text = stringResource(R.string.inbox_empty_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = colors.textPrimary,
-                            )
-                            Text(
-                                text = stringResource(R.string.inbox_empty_body),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textSecondary,
-                            )
                         }
                     }
-                } else {
-                    sections.forEach { section ->
-                        item(key = "section_${section.kind.name}") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SectionHeader(
-                                    kind = section.kind,
-                                    count = section.panes.size,
+
+                    filteredPanes.isEmpty() -> {
+                        item(key = "search_empty_state") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 36.dp, start = 16.dp, end = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.inbox_search_empty_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = colors.textPrimary,
                                 )
-                                val groupShape = RoundedCornerShape(12.dp)
-                                Column(
+                                Text(
+                                    text = stringResource(R.string.inbox_search_empty_body, searchQuery.trim()),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.textSecondary,
+                                )
+                                ZincSecondaryButton(
+                                    text = stringResource(R.string.inbox_search_reset),
+                                    onClick = { searchQuery = "" },
+                                )
+                            }
+                        }
+                    }
+
+                    sortMode == InboxSortMode.RECENT -> {
+                        item(key = "recent_list") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(groupShape)
-                                        .background(colors.surface)
-                                        .border(1.dp, colors.border, groupShape),
+                                        .padding(horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    section.panes.forEachIndexed { index, pane ->
-                                        PaneRow(
-                                            pane = pane,
-                                            isBusy = busyPaneId == pane.paneId,
-                                            onClick = { onOpenPane(pane.paneId) },
-                                            onQuickApprove = { quickApprove(pane.paneId, ApprovalAction.YES) },
-                                            onQuickReject = { quickApprove(pane.paneId, ApprovalAction.NO) },
-                                        )
-                                        if (index < section.panes.lastIndex) {
-                                            HorizontalDivider(
-                                                thickness = 1.dp,
-                                                color = colors.border,
-                                                modifier = Modifier.padding(horizontal = 16.dp),
-                                            )
-                                        }
+                                    Text(
+                                        text = stringResource(R.string.inbox_sort_recent),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.textSecondary,
+                                    )
+                                    val countText = if (searchQuery.isNotBlank()) {
+                                        "${recentPanes.size} / ${allPanes.size}"
+                                    } else {
+                                        recentPanes.size.toString()
                                     }
+                                    Text(
+                                        text = countText,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.textMuted,
+                                    )
+                                }
+                                PaneGroupSurface(
+                                    panes = recentPanes,
+                                    nowSecs = nowSecs,
+                                    busyPaneId = busyPaneId,
+                                    onOpenPane = onOpenPane,
+                                    onQuickApprove = { id -> quickApprove(id, ApprovalAction.YES) },
+                                    onQuickReject = { id -> quickApprove(id, ApprovalAction.NO) },
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        sections.forEach { section ->
+                            item(key = "section_${section.kind.name}") {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SectionHeader(
+                                        kind = section.kind,
+                                        count = section.panes.size,
+                                    )
+                                    PaneGroupSurface(
+                                        panes = section.panes,
+                                        nowSecs = nowSecs,
+                                        busyPaneId = busyPaneId,
+                                        onOpenPane = onOpenPane,
+                                        onQuickApprove = { id -> quickApprove(id, ApprovalAction.YES) },
+                                        onQuickReject = { id -> quickApprove(id, ApprovalAction.NO) },
+                                    )
                                 }
                             }
                         }
@@ -343,6 +449,111 @@ fun InboxScreen(
                 item(key = "bottom_spacer") {
                     Spacer(Modifier.height(16.dp))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InboxSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    val colors = LocalAkhTermColors.current
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .clip(shape)
+            .background(colors.inputBg)
+            .border(1.dp, if (query.isNotEmpty()) colors.borderStrong else colors.border, shape)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = null,
+            tint = colors.textMuted,
+            modifier = Modifier.size(18.dp),
+        )
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (query.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.inbox_search_placeholder),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+                cursorBrush = SolidColor(colors.textPrimary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (query.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onClear),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.inbox_search_clear),
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaneGroupSurface(
+    panes: List<RemotePaneSummary>,
+    nowSecs: Long,
+    busyPaneId: String?,
+    onOpenPane: (String) -> Unit,
+    onQuickApprove: (String) -> Unit,
+    onQuickReject: (String) -> Unit,
+) {
+    val colors = LocalAkhTermColors.current
+    val groupShape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(groupShape)
+            .background(colors.surface)
+            .border(1.dp, colors.border, groupShape),
+    ) {
+        panes.forEachIndexed { index, pane ->
+            PaneRow(
+                pane = pane,
+                nowSecs = nowSecs,
+                isBusy = busyPaneId == pane.paneId,
+                onClick = { onOpenPane(pane.paneId) },
+                onQuickApprove = { onQuickApprove(pane.paneId) },
+                onQuickReject = { onQuickReject(pane.paneId) },
+            )
+            if (index < panes.lastIndex) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = colors.border,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
             }
         }
     }
@@ -441,6 +652,7 @@ private fun SectionHeader(
 @Composable
 private fun PaneRow(
     pane: RemotePaneSummary,
+    nowSecs: Long,
     isBusy: Boolean,
     onClick: () -> Unit,
     onQuickApprove: () -> Unit,
@@ -453,11 +665,19 @@ private fun PaneRow(
         else -> null
     }
     val worktreeLabel = stringResource(R.string.worktree_badge)
+    val justNowLabel = stringResource(R.string.inbox_activity_now)
     val previewLines = remember(pane.previewLines) {
         TerminalLineFormatter.formatLines(pane.previewLines, wrapMode = true)
             .filterIsInstance<TerminalDisplayItem.TextLine>()
             .filter { it.text.isNotBlank() }
             .takeLast(2)
+    }
+    val timeLabel = remember(pane.state, pane.elapsedSecs, pane.lastActivityUnix, nowSecs, justNowLabel) {
+        if (pane.state == PaneState.WORKING) {
+            formatElapsed(pane.elapsedSecs) ?: formatLastActivity(pane.lastActivityUnix, nowSecs, justNowLabel)
+        } else {
+            formatLastActivity(pane.lastActivityUnix, nowSecs, justNowLabel) ?: formatElapsed(pane.elapsedSecs)
+        }
     }
 
     Row(
@@ -480,7 +700,7 @@ private fun PaneRow(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            // Line 1: Agent + semantic state on left, tabular elapsed + chevron on right
+            // Line 1: Agent + semantic state on left, tabular activity/elapsed + chevron on right
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -496,9 +716,9 @@ private fun PaneRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    formatElapsed(pane.elapsedSecs)?.let { elapsed ->
+                    timeLabel?.let { label ->
                         Text(
-                            text = elapsed,
+                            text = label,
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.textMuted,
                         )
@@ -521,7 +741,7 @@ private fun PaneRow(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            // Line 3: Calm inline typographic metadata (zero bordered badge soup)
+            // Line 3: Calm inline typographic metadata
             val metaText = remember(
                 pane.repoName,
                 pane.branchBadge,
@@ -566,7 +786,7 @@ private fun PaneRow(
                 )
             }
 
-            // Line 4: Clean terminal output preview (box-drawing rules stripped)
+            // Line 4: Clean terminal output preview
             if (previewLines.isNotEmpty()) {
                 Column(
                     modifier = Modifier

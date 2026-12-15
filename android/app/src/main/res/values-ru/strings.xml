@@ -41,6 +41,14 @@
     <string name="inbox_title">Агенты</string>
     <string name="inbox_refresh">Обновить</string>
     <string name="inbox_settings">Настройки</string>
+    <string name="inbox_search_placeholder">Поиск по вкладке, агенту, репо…</string>
+    <string name="inbox_search_clear">Очистить поиск</string>
+    <string name="inbox_search_empty_title">Ничего не найдено</string>
+    <string name="inbox_search_empty_body">По запросу «%1$s» нет подходящих вкладок.</string>
+    <string name="inbox_search_reset">Сбросить поиск</string>
+    <string name="inbox_sort_recent">По активности</string>
+    <string name="inbox_sort_by_state">По статусу</string>
+    <string name="inbox_activity_now">сейчас</string>
     <string name="section_needs_approval">Ждут подтверждения</string>
     <string name="section_error">Ошибки</string>
     <string name="section_working">В работе</string>

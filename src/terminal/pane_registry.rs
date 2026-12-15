@@ -5,7 +5,11 @@ use std::collections::HashMap;
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+fn unix_now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
 
 use crate::ctl_protocol::HookState;
 use crate::ffi::GtkWidget;
@@ -97,6 +101,7 @@ pub struct PaneRecord {
     pub state: WorkState,
     pub unread: bool,
     pub last_output: Instant,
+    pub last_activity_unix: u64,
     pub work_started: Instant,
     pub work_started_at: Option<Instant>,
     pub last_turn_secs: Option<u64>,
@@ -140,6 +145,7 @@ impl PaneRecord {
             state: WorkState::Idle,
             unread: false,
             last_output: now,
+            last_activity_unix: unix_now_secs(),
             work_started: now,
             work_started_at: None,
             last_turn_secs: None,
@@ -202,7 +208,14 @@ impl PaneRecord {
         match reg { Some(p) => p.format_ctx_badge(usage), None => usage }
     }
 
+    pub fn touch_activity(&mut self) {
+        self.last_activity_unix = unix_now_secs();
+    }
+
     pub fn set_state(&mut self, next: WorkState, now: Instant) {
+        if next != self.state {
+            self.touch_activity();
+        }
         if next == WorkState::Working && self.work_started_at.is_none() {
             self.work_started = now;
             self.work_started_at = Some(now);
@@ -220,6 +233,7 @@ impl PaneRecord {
 
     pub fn mark_output(&mut self, now: Instant, is_focused_active: bool) {
         self.last_output = now;
+        self.touch_activity();
         if let Some(hook) = &self.hook_state {
             if !hook.is_expired(now) && hook.state != HookState::Working {
                 if now.saturating_duration_since(hook.updated_at) < HOOK_OUTPUT_GRACE {
@@ -250,6 +264,7 @@ impl PaneRecord {
     ) {
         let saw_non_shell = !self.proc_info.shell_owns_pane(self.remote_tmux.as_ref());
         let ttl = PaneHookState::ttl_for(state);
+        self.touch_activity();
         self.apply_hook_work_state(state, &title, &message, is_focused, now);
         self.hook_state = Some(PaneHookState {
             state,
@@ -540,6 +555,7 @@ impl PaneRegistry {
             return;
         };
         pane.unread = false;
+        pane.touch_activity();
         if pane.state == WorkState::Ready {
             pane.set_state(WorkState::Idle, now);
             if pane.hook_state.as_ref().is_some_and(|h| h.state == HookState::Done) {

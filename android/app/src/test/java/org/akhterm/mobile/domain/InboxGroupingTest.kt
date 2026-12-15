@@ -11,6 +11,7 @@ class InboxGroupingTest {
     @Test
     fun returnsEmptyListWhenNoPanes() {
         assertTrue(InboxGrouping.groupPanes(emptyList()).isEmpty())
+        assertTrue(InboxGrouping.sortByRecentActivity(emptyList()).isEmpty())
     }
 
     @Test
@@ -63,7 +64,7 @@ class InboxGroupingTest {
     }
 
     @Test
-    fun sortsWithinSectionByUnreadActiveFocusedTabAndNumericPaneId() {
+    fun sortsWithinSectionByUnreadActiveFocusedTabAndNumericPaneIdWhenActivityEqual() {
         val panes = listOf(
             pane(id = "10", tabId = 2, state = PaneState.WAITING, unread = false, activeTab = false, focusedPane = false),
             pane(id = "2", tabId = 2, state = PaneState.WAITING, unread = false, activeTab = false, focusedPane = false),
@@ -80,24 +81,78 @@ class InboxGroupingTest {
         )
     }
 
+    @Test
+    fun sortsByLastActivityDescendingAcrossAllStates() {
+        val panes = listOf(
+            pane(id = "1", state = PaneState.WAITING, lastActivityUnix = 1_700_000_100L),
+            pane(id = "2", state = PaneState.IDLE, lastActivityUnix = 1_700_000_500L),
+            pane(id = "3", state = PaneState.WORKING, lastActivityUnix = 1_700_000_300L),
+            pane(id = "4", state = PaneState.DONE, lastActivityUnix = null),
+        )
+
+        val sorted = InboxGrouping.sortByRecentActivity(panes)
+        assertEquals(listOf("2", "3", "1", "4"), sorted.map { it.paneId })
+    }
+
+    @Test
+    fun filtersByTabTitleAgentRepoBranchSshHostAndMultiTokenCyrillic() {
+        val panes = listOf(
+            pane(
+                id = "11",
+                tabTitle = "Бэкенд оплат",
+                agent = "Claude Code",
+                repoName = "billing-api",
+                branchBadge = "fix/webhook",
+                state = PaneState.WORKING,
+            ),
+            pane(
+                id = "12",
+                tabTitle = "prod shell",
+                agent = "AGY",
+                repoName = "infra",
+                branchBadge = "main",
+                sshHost = "gpu-cluster-2",
+                state = PaneState.IDLE,
+                previewLines = listOf("nvidia-smi ok"),
+            ),
+        )
+
+        assertEquals(listOf("11", "12"), InboxGrouping.filterPanes(panes, "   ").map { it.paneId })
+        assertEquals(listOf("11"), InboxGrouping.filterPanes(panes, "бэкенд claude").map { it.paneId })
+        assertEquals(listOf("11"), InboxGrouping.filterPanes(panes, "webhook").map { it.paneId })
+        assertEquals(listOf("12"), InboxGrouping.filterPanes(panes, "gpu-cluster").map { it.paneId })
+        assertEquals(listOf("12"), InboxGrouping.filterPanes(panes, "nvidia").map { it.paneId })
+        assertTrue(InboxGrouping.filterPanes(panes, "бэкенд gpu-cluster").isEmpty())
+    }
+
     private fun pane(
         id: String,
         tabId: Long = 1L,
+        tabTitle: String = "tab-$tabId",
+        agent: String = "Claude Code",
+        repoName: String = "akhterm-rs",
+        branchBadge: String = "main",
+        sshHost: String? = null,
         state: PaneState,
         unread: Boolean = false,
         activeTab: Boolean = false,
         focusedPane: Boolean = false,
+        lastActivityUnix: Long? = null,
+        previewLines: List<String> = emptyList(),
     ): RemotePaneSummary = RemotePaneSummary(
         paneId = id,
         tabId = tabId,
-        tabTitle = "tab-$tabId",
+        tabTitle = tabTitle,
         activeTab = activeTab,
         focusedPane = focusedPane,
-        agent = "Claude Code",
-        repoName = "akhterm-rs",
-        branchBadge = "main",
+        agent = agent,
+        repoName = repoName,
+        branchBadge = branchBadge,
         isWorktree = false,
+        sshHost = sshHost,
         state = state,
+        lastActivityUnix = lastActivityUnix,
         unread = unread,
+        previewLines = previewLines,
     )
 }

@@ -103,7 +103,7 @@ fn formats_bilingual_tooltips_swarm_summary_and_remote_json() {
             pane_id: "1".into(), tab_id: 1, tab_title: "t".into(), active_tab: true, focused_pane: true,
             agent: "AGY".into(), repo_name: "akhterm".into(), branch_badge: "main".into(),
             is_worktree: false, ssh_host: None, state: "working".into(), elapsed_secs: Some(3),
-            context_badge: None, unread: false, preview_lines: vec![],
+            last_activity_unix: Some(1_765_000_000), context_badge: None, unread: false, preview_lines: vec![],
             approval_snippet: None, approval_kind: Some(ApprovalKind::EnterConfirm),
             steps: vec![RemoteStep { title: "Проверка".into(), status: "done".into() }],
             active_tool: Some("cargo test".into()),

@@ -393,6 +393,7 @@ fn build_pane_summary(s: &TermSession, p: &PaneRecord, active_tab: bool, now: In
         focused_pane: active_tab && s.active_vte() == p.vte, agent: effective_pane_agent(p),
         repo_name, branch_badge, is_worktree, ssh_host,
         state, elapsed_secs: p.live_turn_secs(now).or(p.last_turn_secs),
+        last_activity_unix: (p.last_activity_unix > 0).then_some(p.last_activity_unix),
         context_badge: p.telemetry.snapshot().compact_context_badge(), unread: p.unread,
         preview_lines: extract_preview_lines(&visible, 3), approval_snippet, approval_kind,
         steps, active_tool, active_subagents,
@@ -474,9 +475,10 @@ pub fn capture_pane_tail(pane_id: &str, max_lines: usize) -> Result<PaneTailResp
 fn find_pane_vte_and_kind(pane_id: &str) -> Result<(*mut GtkWidget, Option<ApprovalKind>), String> {
     let raw_id = parse_pane_id_num(pane_id).ok_or_else(|| format!("invalid pane_id '{pane_id}'"))?;
     let target = PaneId::new(raw_id);
-    app_state::with_app(|app| {
-        app.sessions.iter().find_map(|s| {
-            let p = s.pane_registry.get(target)?;
+    app_state::with_app_mut(|app| {
+        app.sessions.iter_mut().find_map(|s| {
+            let p = s.pane_registry.get_mut(target)?;
+            p.touch_activity();
             let visible = read_vte_visible_text(p.vte);
             let snippet = p.approval_snippet.clone().or_else(|| extract_approval_snippet(&visible));
             Some((p.vte, Some(ApprovalKind::detect(snippet.as_deref()))))

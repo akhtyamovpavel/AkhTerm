@@ -66,12 +66,22 @@ main{flex:1 1 auto;width:100%;max-width:780px;margin:0 auto;padding:16px}
 .preview{margin:10px 0 0;padding:10px 12px;border-radius:8px;background:var(--term);color:var(--term-fg);font:400 12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;max-height:132px;overflow:hidden}
 .tail-box{margin:12px 0 0;padding:12px 14px;border-radius:10px;background:var(--term);color:var(--term-fg);border:1px solid var(--border);font:400 12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;max-height:52vh;overflow:auto}
 .approval-snippet{margin-top:8px;font-size:13px;font-weight:500;color:var(--amber)}
-.composer{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:16px}
+.composer{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:12px}
+.filter-bar{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+.search-wrap{position:relative;flex:1;min-width:0}
+.search-wrap input{padding-right:32px}
+.search-clear{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:24px;height:24px;padding:0;border:none;border-radius:99px;background:transparent;color:var(--muted);font-size:15px}
+.search-clear:hover{color:var(--fg);background:var(--elev)}
+.seg{display:inline-flex;padding:3px;border-radius:10px;background:var(--surface);border:1px solid var(--border);gap:3px;flex:0 0 auto}
+.seg button{border:none;background:transparent;color:var(--fg2);padding:6px 11px;border-radius:7px;font-size:13px;font-weight:500}
+.seg button.active{background:var(--elev);color:var(--fg);font-weight:600}
 .composer-row{display:flex;gap:8px;align-items:center}
 .composer-actions{display:flex;gap:8px;flex:0 0 auto}
 @media(max-width:520px){
   .composer-row{flex-direction:column;align-items:stretch}
   .composer-actions{display:grid;grid-template-columns:1fr 1fr}
+  .filter-bar{flex-direction:column;align-items:stretch}
+  .seg{display:grid;grid-template-columns:1fr 1fr}
   .hdr-inner{padding:10px 14px}
   main{padding:14px}
 }
@@ -125,7 +135,29 @@ button.icon-btn:hover{background:var(--elev);color:var(--fg)}
     </div>
   </section>
 
-  <section id="inboxView" class="hide"></section>
+  <section id="inboxView" class="hide">
+    <div class="filter-bar">
+      <div class="search-wrap">
+        <input id="searchInput" placeholder="Search tab, agent, repo, branch..." oninput="onSearchInput()">
+        <button id="searchClear" class="search-clear hide" type="button" aria-label="Clear search" onclick="clearSearch()">&times;</button>
+      </div>
+      <div class="seg" role="tablist">
+        <button id="sortRecentBtn" class="active" type="button" onclick="setSortMode('recent')">Recent</button>
+        <button id="sortStateBtn" type="button" onclick="setSortMode('state')">By state</button>
+      </div>
+    </div>
+    <div class="composer">
+      <div class="composer-row">
+        <input id="bcastInput" placeholder="Broadcast or dispatch prompt...">
+        <div class="composer-actions">
+          <button class="ghost" onclick="sendBroadcast()">Broadcast</button>
+          <button class="primary" onclick="sendDispatch()">Dispatch</button>
+        </div>
+      </div>
+      <div id="v2ActionMsg" class="meta" style="margin-top:6px"></div>
+    </div>
+    <div id="inboxList"></div>
+  </section>
 
   <section id="paneView" class="hide">
     <div class="sheet">
@@ -167,7 +199,7 @@ button.icon-btn:hover{background:var(--elev);color:var(--fg)}
   </section>
 </main>
 <script>
-let es=null,statusData=null,activePaneId=null,lastEventId=0;
+let es=null,statusData=null,activePaneId=null,lastEventId=0,sortMode='recent',searchQuery='';
 const hostsKey='akhterm_hosts_v2';
 const $=id=>document.getElementById(id);
 function esc(s){return String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
@@ -176,6 +208,46 @@ function fmtElapsed(sec){
   if(sec<60)return sec+'s';
   if(sec<3600)return Math.floor(sec/60)+'m '+String(sec%60).padStart(2,'0')+'s';
   return Math.floor(sec/3600)+'h '+String(Math.floor((sec%3600)/60)).padStart(2,'0')+'m';
+}
+function fmtLastAct(unixSec){
+  if(!unixSec||unixSec<=0)return '';
+  const d=Math.max(0,Math.floor(Date.now()/1000)-unixSec);
+  if(d<45)return 'now';
+  if(d<3600)return Math.floor(d/60)+'m';
+  if(d<86400)return Math.floor(d/3600)+'h';
+  return Math.floor(d/86400)+'d';
+}
+function onSearchInput(){
+  searchQuery=($('searchInput')?.value||'').trim();
+  $('searchClear')?.classList.toggle('hide',!searchQuery);
+  renderInbox();
+}
+function clearSearch(){
+  if($('searchInput'))$('searchInput').value='';
+  onSearchInput();
+}
+function setSortMode(mode){
+  sortMode=mode;
+  $('sortRecentBtn')?.classList.toggle('active',mode==='recent');
+  $('sortStateBtn')?.classList.toggle('active',mode==='state');
+  renderInbox();
+}
+function filterPanes(list,q){
+  const toks=q.toLowerCase().split(/\s+/).filter(Boolean);
+  if(!toks.length)return list;
+  return list.filter(p=>{
+    const hay=[p.tab_title,p.agent,p.repo_name,p.branch_badge,p.ssh_host,p.pane_id,...(p.preview_lines||[])].filter(Boolean).join(' ').toLowerCase();
+    return toks.every(t=>hay.includes(t));
+  });
+}
+function sortByActivity(list){
+  return list.slice().sort((a,b)=>{
+    const dt=(b.last_activity_unix||0)-(a.last_activity_unix||0);
+    if(dt!==0)return dt;
+    if(!!a.unread!==!!b.unread)return a.unread?-1:1;
+    if(!!a.active_tab!==!!b.active_tab)return a.active_tab?-1:1;
+    return (a.tab_id||0)-(b.tab_id||0)||(Number(a.pane_id)||0)-(Number(b.pane_id)||0);
+  });
 }
 function setConn(text,cls){
   $('connLabel').textContent=text;
@@ -231,46 +303,58 @@ function startStream(){
   es.addEventListener('pane_tail',e=>{track(e);const t=JSON.parse(e.data);if(t.pane_id===activePaneId)renderTail(t);});
   es.addEventListener('alert',e=>{track(e);const a=JSON.parse(e.data);if(a.should_notify&&typeof Notification!=='undefined'&&Notification.permission==='granted')new Notification(a.title,{body:a.body});});
 }
+function renderPaneCard(p,stateWords,dotCls){
+  const st=p.state||'idle';
+  const parts=[p.repo_name,p.branch_badge,p.is_worktree?'worktree':'',p.ssh_host?('ssh:'+p.ssh_host):'',p.context_badge].filter(Boolean);
+  const prev=(p.preview_lines||[]).slice(-3).map(esc).join('\n');
+  const el=st==='working'?(fmtElapsed(p.elapsed_secs)||fmtLastAct(p.last_activity_unix)):(fmtLastAct(p.last_activity_unix)||fmtElapsed(p.elapsed_secs));
+  return '<div class="pane-row '+st+'" onclick="openPane(\''+esc(p.pane_id)+'\')">'
+    +'<div class="pane-top"><div class="pane-state-line"><span class="dot '+(dotCls[st]||'')+'"></span>'
+    +'<span class="agent-name">'+esc(p.agent||'shell')+'</span><span class="muted">·</span>'
+    +'<span class="state-word '+st+'">'+(stateWords[st]||esc(st))+'</span></div>'
+    +(el?'<span class="elapsed">'+esc(el)+'</span>':'')+'</div>'
+    +'<div class="pane-title">'+esc(p.tab_title||('Pane #'+p.pane_id))+'</div>'
+    +(parts.length?'<div class="meta">'+esc(parts.join('  ·  '))+'</div>':'')
+    +(prev?'<pre class="preview">'+prev+'</pre>':'')
+    +(st==='waiting'?(p.approval_snippet?'<div class="approval-snippet">'+esc(p.approval_snippet)+'</div>':'')
+      +'<div class="row" style="margin-top:10px" onclick="event.stopPropagation()">'
+      +'<button class="amber" style="flex:1" onclick="approveId(\''+esc(p.pane_id)+'\',\'yes\')">Approve</button>'
+      +'<button class="ghost" onclick="approveId(\''+esc(p.pane_id)+'\',\'no\')">No</button></div>':'')
+    +'</div>';
+}
 function renderInbox(){
   if(!statusData)return;
   $('hdrTitle').textContent=statusData.host_name||'AkhTerm Remote';
-  const order=['waiting','error','working','done','idle'];
-  const labels={waiting:'Needs approval',error:'Errors',working:'Working',done:'Done',idle:'Idle'};
+  const all=statusData.panes||[];
+  const filtered=filterPanes(all,searchQuery);
   const stateWords={waiting:'Waiting',error:'Error',working:'Working',done:'Done',idle:'Idle'};
   const dotCls={waiting:'warn',error:'err',working:'work',done:'ok',idle:''};
-  let html='';
-  for(const st of order){
-    const list=(statusData.panes||[]).filter(p=>p.state===st);
-    if(!list.length)continue;
-    html+='<div class="sec-head"><span class="sec-title '+st+'">'+labels[st]+'</span><span class="sec-count">'+list.length+'</span></div><div class="group">';
-    for(const p of list){
-      const parts=[p.repo_name,p.branch_badge,p.is_worktree?'worktree':'',p.ssh_host?('ssh:'+p.ssh_host):'',p.context_badge].filter(Boolean);
-      const prev=(p.preview_lines||[]).slice(-3).map(esc).join('\n');
-      const el=fmtElapsed(p.elapsed_secs);
-      html+='<div class="pane-row '+st+'" onclick="openPane(\''+esc(p.pane_id)+'\')">'
-        +'<div class="pane-top"><div class="pane-state-line"><span class="dot '+dotCls[st]+'"></span>'
-        +'<span class="agent-name">'+esc(p.agent||'shell')+'</span><span class="muted">·</span>'
-        +'<span class="state-word '+st+'">'+stateWords[st]+'</span></div>'
-        +(el?'<span class="elapsed">'+esc(el)+'</span>':'')+'</div>'
-        +'<div class="pane-title">'+esc(p.tab_title||('Pane #'+p.pane_id))+'</div>'
-        +(parts.length?'<div class="meta">'+esc(parts.join('  ·  '))+'</div>':'')
-        +(prev?'<pre class="preview">'+prev+'</pre>':'')
-        +(st==='waiting'?(p.approval_snippet?'<div class="approval-snippet">'+esc(p.approval_snippet)+'</div>':'')
-          +'<div class="row" style="margin-top:10px" onclick="event.stopPropagation()">'
-          +'<button class="amber" style="flex:1" onclick="approveId(\''+esc(p.pane_id)+'\',\'yes\')">Approve</button>'
-          +'<button class="ghost" onclick="approveId(\''+esc(p.pane_id)+'\',\'no\')">No</button></div>':'')
-        +'</div>';
-    }
-    html+='</div>';
+  const target=$('inboxList');if(!target)return;
+  if(!all.length){
+    target.innerHTML='<div class="empty"><div class="empty-title">No open panes</div><div>Open a terminal tab or start an agent in AkhTerm Desktop.</div></div>';
+    return;
   }
-  const bar='<div class="composer"><div class="composer-row">'
-    +'<input id="bcastInput" placeholder="Broadcast or dispatch prompt...">'
-    +'<div class="composer-actions">'
-    +'<button class="ghost" onclick="sendBroadcast()">Broadcast</button>'
-    +'<button class="primary" onclick="sendDispatch()">Dispatch</button>'
-    +'</div></div><div id="v2ActionMsg" class="meta" style="margin-top:6px"></div></div>';
-  const empty='<div class="empty"><div class="empty-title">No open panes</div><div>Open a terminal tab or start an agent in AkhTerm Desktop.</div></div>';
-  $('inboxView').innerHTML=bar+(html||empty);
+  if(!filtered.length){
+    target.innerHTML='<div class="empty"><div class="empty-title">No matching tabs</div><div style="margin-bottom:12px">No open sessions match "'+esc(searchQuery)+'".</div><button class="ghost" onclick="clearSearch()">Reset search</button></div>';
+    return;
+  }
+  let html='';
+  if(sortMode==='recent'){
+    const sorted=sortByActivity(filtered);
+    const cnt=searchQuery?(sorted.length+' / '+all.length):String(sorted.length);
+    html='<div class="sec-head"><span class="sec-title">Recent</span><span class="sec-count">'+cnt+'</span></div><div class="group">'
+      +sorted.map(p=>renderPaneCard(p,stateWords,dotCls)).join('')+'</div>';
+  }else{
+    const order=['waiting','error','working','done','idle'];
+    const labels={waiting:'Needs approval',error:'Errors',working:'Working',done:'Done',idle:'Idle'};
+    for(const st of order){
+      const list=sortByActivity(filtered.filter(p=>p.state===st));
+      if(!list.length)continue;
+      html+='<div class="sec-head"><span class="sec-title '+st+'">'+labels[st]+'</span><span class="sec-count">'+list.length+'</span></div><div class="group">'
+        +list.map(p=>renderPaneCard(p,stateWords,dotCls)).join('')+'</div>';
+    }
+  }
+  target.innerHTML=html;
 }
 async function sendBroadcast(){
   const inp=$('bcastInput'),prompt=inp?.value?.trim();if(!prompt)return;
