@@ -14,6 +14,7 @@ use crate::remote::pwa::{PWA_INDEX_HTML, PWA_MANIFEST_JSON};
 use crate::sys::json_lite::{format_compact, parse_json, JsonVal};
 
 pub const MAX_BODY_BYTES: usize = 32 * 1024;
+pub const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
 const MAX_HEADERS: usize = 48;
 const MAX_HEADER_LINE: usize = 8 * 1024;
 
@@ -131,8 +132,20 @@ pub fn read_http_request(stream: &TcpStream) -> Result<HttpRequest, HttpResponse
     }
     let (method, path, query) = parse_request_line(&req_line)?;
     let headers = read_headers(&mut reader)?;
-    let body = read_body(&mut reader, &headers)?;
+    let max_body = body_limit_for(&method, &path);
+    if max_body > MAX_BODY_BYTES {
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
+    }
+    let body = read_body(&mut reader, &headers, max_body)?;
     Ok(HttpRequest { method, path, query, headers, body })
+}
+
+fn body_limit_for(method: &str, path: &str) -> usize {
+    if method == "POST" && path.starts_with("/api/v2/panes/") && path.ends_with("/upload") {
+        MAX_UPLOAD_BYTES
+    } else {
+        MAX_BODY_BYTES
+    }
 }
 
 fn parse_request_line(line: &str) -> Result<(String, String, String), HttpResponse> {
@@ -167,10 +180,10 @@ fn content_length(headers: &[(String, String)]) -> usize {
         .unwrap_or(0)
 }
 
-fn read_body<R: BufRead>(reader: &mut R, headers: &[(String, String)]) -> Result<Vec<u8>, HttpResponse> {
+fn read_body<R: BufRead>(reader: &mut R, headers: &[(String, String)], max_bytes: usize) -> Result<Vec<u8>, HttpResponse> {
     let len = content_length(headers);
-    if len > MAX_BODY_BYTES {
-        return Err(HttpResponse::error(413, "Payload Too Large", "request body exceeds 32 KiB"));
+    if len > max_bytes {
+        return Err(HttpResponse::error(413, "Payload Too Large", "request body exceeds limit"));
     }
     let mut body = vec![0u8; len];
     if len > 0 {

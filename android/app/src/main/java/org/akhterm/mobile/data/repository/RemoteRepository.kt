@@ -33,6 +33,7 @@ import org.akhterm.mobile.data.model.SendKeyResponse
 import org.akhterm.mobile.data.model.SendPromptResponse
 import org.akhterm.mobile.data.model.TuiKey
 import org.akhterm.mobile.data.model.UndoCheckpointResponse
+import org.akhterm.mobile.data.model.UploadFileResponse
 import org.akhterm.mobile.data.network.ApiException
 import org.akhterm.mobile.data.network.RemoteApiClient
 import org.akhterm.mobile.data.storage.SecureTokenStore
@@ -234,6 +235,18 @@ class RemoteRepository(
     suspend fun undoPaneCheckpoint(paneId: String): Result<UndoCheckpointResponse> {
         val creds = _credentials.value ?: return Result.failure(IllegalStateException("Not paired"))
         return apiClient.undoPaneCheckpoint(creds, paneId)
+    }
+
+    suspend fun uploadPaneFile(
+        paneId: String,
+        fileName: String,
+        mimeType: String?,
+        bytes: ByteArray,
+        insert: Boolean = true,
+        enter: Boolean = false,
+    ): Result<UploadFileResponse> {
+        val creds = _credentials.value ?: return Result.failure(IllegalStateException("Not paired"))
+        return apiClient.uploadPaneFile(creds, paneId, fileName, mimeType, bytes, insert, enter)
     }
 
     fun openGlobalEventStream(listener: EventSourceListener): EventSource? {

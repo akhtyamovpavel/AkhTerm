@@ -88,6 +88,13 @@
     <string name="pane_voice_input">Голосовой ввод</string>
     <string name="pane_voice_prompt">Произнесите инструкцию</string>
     <string name="pane_voice_unavailable">Распознавание речи недоступно на этом устройстве</string>
+    <string name="pane_attach">Прикрепить фото или файл</string>
+    <string name="pane_attach_camera">Снять фото</string>
+    <string name="pane_attach_gallery">Фото из галереи</string>
+    <string name="pane_attach_file">Выбрать файл</string>
+    <string name="pane_upload_ok">Загружено %1$s (%2$s)</string>
+    <string name="pane_camera_unavailable">Камера недоступна на этом устройстве</string>
+    <string name="pane_camera_permission_denied">Нужно разрешение на камеру для съёмки фото</string>
     <string name="pane_empty_tail">Ожидание вывода терминала…</string>
     <string name="pane_not_found">Панель уже закрыта на компьютере</string>
 

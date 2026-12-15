@@ -325,6 +325,17 @@ data class UndoCheckpointResponse(
 )
 
 @Serializable
+data class UploadFileResponse(
+    val ok: Boolean,
+    @SerialName("pane_id") val paneId: String,
+    val path: String,
+    val filename: String = "",
+    val bytes: Long = 0,
+    val inserted: Boolean = true,
+    @SerialName("remote_host") val remoteHost: String? = null,
+)
+
+@Serializable
 data class PairedCredentials(
     val baseUrl: String,
     val deviceId: String,

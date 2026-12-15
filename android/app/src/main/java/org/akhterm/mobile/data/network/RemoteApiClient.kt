@@ -7,6 +7,7 @@ import kotlinx.serialization.encodeToString
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -41,6 +42,7 @@ import org.akhterm.mobile.data.model.SendPromptResponse
 import org.akhterm.mobile.data.model.TuiKey
 import org.akhterm.mobile.data.model.UndoCheckpointResponse
 import org.akhterm.mobile.data.model.UnpairResponse
+import org.akhterm.mobile.data.model.UploadFileResponse
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -65,6 +67,13 @@ class RemoteApiClient(
         .writeTimeout(2, TimeUnit.SECONDS)
         .callTimeout(3, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
+        .build()
+
+    private val uploadClient: OkHttpClient = baseClient.newBuilder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(90, TimeUnit.SECONDS)
         .build()
 
     // Server emits SSE heartbeats every 15s; 45s read timeout detects silently dead TCP links.
@@ -254,6 +263,43 @@ class RemoteApiClient(
         )
     }
 
+    suspend fun uploadPaneFile(
+        creds: PairedCredentials,
+        paneId: String,
+        fileName: String,
+        mimeType: String?,
+        bytes: ByteArray,
+        insert: Boolean = true,
+        enter: Boolean = false,
+    ): Result<UploadFileResponse> {
+        if (bytes.isEmpty()) {
+            return Result.failure(IOException("Cannot upload empty file"))
+        }
+        if (bytes.size > MAX_UPLOAD_BYTES) {
+            return Result.failure(IOException("File exceeds 25 MB limit"))
+        }
+        val mediaType = mimeType?.toMediaTypeOrNull() ?: OCTET_STREAM_MEDIA_TYPE
+        val body = bytes.toRequestBody(mediaType)
+        val query = linkedMapOf(
+            "filename" to fileName,
+            "insert" to if (insert) "1" else "0",
+            "enter" to if (enter) "1" else "0",
+        )
+        return executeRequest(
+            buildRequest(
+                creds.baseUrl,
+                listOf("api", "v2", "panes", paneId, "upload"),
+                query = query,
+                token = creds.token,
+            ) {
+                header("X-Filename", fileName.replace(Regex("[\\r\\n]"), "_"))
+                post(body)
+            },
+            UploadFileResponse.serializer(),
+            client = uploadClient,
+        )
+    }
+
     fun openEventStream(
         creds: PairedCredentials,
         paneId: String? = null,
@@ -339,7 +385,9 @@ class RemoteApiClient(
     }
 
     companion object {
+        const val MAX_UPLOAD_BYTES: Int = 25 * 1024 * 1024
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val OCTET_STREAM_MEDIA_TYPE = "application/octet-stream".toMediaType()
 
         fun defaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .addInterceptor(PrivateNetworkCleartextInterceptor())
