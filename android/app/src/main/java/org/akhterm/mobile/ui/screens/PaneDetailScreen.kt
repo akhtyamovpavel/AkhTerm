@@ -3,58 +3,57 @@ package org.akhterm.mobile.ui.screens
 import android.content.ActivityNotFoundException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -69,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -89,8 +89,12 @@ import org.akhterm.mobile.data.model.PaneTailResponse
 import org.akhterm.mobile.data.model.TuiKey
 import org.akhterm.mobile.data.network.ApiException
 import org.akhterm.mobile.data.repository.RemoteRepository
-import org.akhterm.mobile.ui.components.AgentBadge
-import org.akhterm.mobile.ui.components.PaneStateBadge
+import org.akhterm.mobile.domain.TerminalDisplayItem
+import org.akhterm.mobile.domain.TerminalLineFormatter
+import org.akhterm.mobile.ui.components.PaneStateInline
+import org.akhterm.mobile.ui.components.TopBarActionButton
+import org.akhterm.mobile.ui.components.ZincCompactActionButton
+import org.akhterm.mobile.ui.components.tactileSurface
 import org.akhterm.mobile.ui.theme.LocalAkhTermColors
 import org.akhterm.mobile.ui.theme.TerminalMonoStyle
 import org.akhterm.mobile.ui.voice.VoicePromptController
@@ -114,7 +118,6 @@ private val TUI_KEYBAR_ITEMS = listOf(
     KeyBarItem(rawLabel = "3", key = TuiKey.KEY_3),
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PaneDetailScreen(
     paneId: String,
@@ -137,6 +140,8 @@ fun PaneDetailScreen(
     var sseFailed by remember(paneId) { mutableStateOf(false) }
     var paneMissing by remember(paneId) { mutableStateOf(false) }
     var autoScroll by rememberSaveable { mutableStateOf(true) }
+    var wrapMode by rememberSaveable { mutableStateOf(true) }
+    var overflowExpanded by remember { mutableStateOf(false) }
     var promptText by rememberSaveable(paneId) { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
 
@@ -152,7 +157,7 @@ fun PaneDetailScreen(
     }
 
     suspend fun fetchTailOnce() {
-        repository.getPaneTail(paneId, lines = 100)
+        repository.getPaneTail(paneId, lines = 120)
             .onSuccess { fetched ->
                 tail = fetched
                 paneMissing = false
@@ -164,7 +169,6 @@ fun PaneDetailScreen(
             }
     }
 
-    // Initial tail fetch + SSE live tail stream for this pane
     LaunchedEffect(paneId) {
         fetchTailOnce()
     }
@@ -194,7 +198,6 @@ fun PaneDetailScreen(
         }
     }
 
-    // Fallback polling when pane SSE stream fails
     LaunchedEffect(paneId, sseFailed) {
         if (!sseFailed) return@LaunchedEffect
         while (isActive && sseFailed && !paneMissing) {
@@ -203,13 +206,16 @@ fun PaneDetailScreen(
         }
     }
 
-    val lines = tail?.lines ?: summary?.previewLines.orEmpty()
+    val rawLines = tail?.lines ?: summary?.previewLines.orEmpty()
+    val displayItems = remember(rawLines, wrapMode) {
+        TerminalLineFormatter.formatLines(rawLines, wrapMode = wrapMode)
+    }
     val currentState = tail?.state ?: summary?.state ?: PaneState.IDLE
     val currentSnippet = tail?.approvalSnippet ?: summary?.approvalSnippet
 
-    LaunchedEffect(tail?.seq, lines.size, autoScroll) {
-        if (autoScroll && lines.isNotEmpty()) {
-            listState.animateScrollToItem(lines.lastIndex)
+    LaunchedEffect(tail?.seq, displayItems.size, autoScroll) {
+        if (autoScroll && displayItems.isNotEmpty()) {
+            listState.animateScrollToItem(displayItems.lastIndex)
         }
     }
 
@@ -260,18 +266,30 @@ fun PaneDetailScreen(
         containerColor = colors.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.pane_back),
-                            tint = colors.textPrimary,
-                        )
-                    }
-                },
-                title = {
-                    Column {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.background)
+                    .statusBarsPadding(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TopBarActionButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.pane_back),
+                        onClick = onBack,
+                        tint = colors.textPrimary,
+                    )
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
                         Text(
                             text = summary?.tabTitle ?: "Pane #$paneId",
                             style = MaterialTheme.typography.titleMedium,
@@ -283,93 +301,167 @@ fun PaneDetailScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            summary?.agent?.let { AgentBadge(agent = it) }
-                            PaneStateBadge(state = currentState)
+                            PaneStateInline(
+                                agent = summary?.agent,
+                                state = currentState,
+                            )
+                            summary?.branchBadge?.takeIf { it.isNotBlank() }?.let { branch ->
+                                Text(
+                                    text = "·",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textMuted,
+                                )
+                                Text(
+                                    text = branch,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { autoScroll = !autoScroll },
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.VerticalAlignBottom,
+                        TopBarActionButton(
+                            icon = Icons.AutoMirrored.Rounded.WrapText,
+                            contentDescription = stringResource(
+                                if (wrapMode) R.string.pane_wrap_on else R.string.pane_wrap_off,
+                            ),
+                            onClick = { wrapMode = !wrapMode },
+                            active = wrapMode,
+                        )
+                        TopBarActionButton(
+                            icon = Icons.Rounded.VerticalAlignBottom,
                             contentDescription = stringResource(
                                 if (autoScroll) R.string.pane_autoscroll_on else R.string.pane_autoscroll_off,
                             ),
-                            tint = if (autoScroll) colors.working else colors.textMuted,
+                            onClick = { autoScroll = !autoScroll },
+                            active = autoScroll,
                         )
-                    }
-                    IconButton(
-                        onClick = {
-                            scope.launch { fetchTailOnce() }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = stringResource(R.string.inbox_refresh),
-                            tint = colors.textSecondary,
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            scope.launch {
-                                repository.getPaneDiff(paneId)
-                                    .onSuccess { diffDialog = it }
-                                    .onFailure { err ->
-                                        err.message?.let { snackbarHostState.showSnackbar(it) }
-                                    }
-                            }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Code,
-                            contentDescription = stringResource(R.string.pane_diff),
-                            tint = colors.textSecondary,
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            scope.launch {
-                                repository.undoPaneCheckpoint(paneId)
-                                    .onSuccess { res ->
-                                        snackbarHostState.showSnackbar(
-                                            context.getString(R.string.pane_undo_cp_ok, res.shortSha),
+                        Box {
+                            TopBarActionButton(
+                                icon = Icons.Rounded.MoreVert,
+                                contentDescription = stringResource(R.string.pane_more_actions),
+                                onClick = { overflowExpanded = true },
+                            )
+                            DropdownMenu(
+                                expanded = overflowExpanded,
+                                onDismissRequest = { overflowExpanded = false },
+                                containerColor = colors.surface,
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.inbox_refresh),
+                                            color = colors.textPrimary,
                                         )
-                                        fetchTailOnce()
-                                    }
-                                    .onFailure { err ->
-                                        err.message?.let { snackbarHostState.showSnackbar(it) }
-                                    }
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            tint = colors.textSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        scope.launch { fetchTailOnce() }
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.pane_diff),
+                                            color = colors.textPrimary,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Code,
+                                            contentDescription = null,
+                                            tint = colors.textSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        scope.launch {
+                                            repository.getPaneDiff(paneId)
+                                                .onSuccess { diffDialog = it }
+                                                .onFailure { err ->
+                                                    err.message?.let { snackbarHostState.showSnackbar(it) }
+                                                }
+                                        }
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.pane_undo_cp),
+                                            color = colors.textPrimary,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Undo,
+                                            contentDescription = null,
+                                            tint = colors.textSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        scope.launch {
+                                            repository.undoPaneCheckpoint(paneId)
+                                                .onSuccess { res ->
+                                                    snackbarHostState.showSnackbar(
+                                                        context.getString(R.string.pane_undo_cp_ok, res.shortSha),
+                                                    )
+                                                    fetchTailOnce()
+                                                }
+                                                .onFailure { err ->
+                                                    err.message?.let { snackbarHostState.showSnackbar(it) }
+                                                }
+                                        }
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.pane_focus_desktop),
+                                            color = colors.textPrimary,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DesktopWindows,
+                                            contentDescription = null,
+                                            tint = colors.textSecondary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        scope.launch {
+                                            repository.focusPane(paneId)
+                                                .onSuccess { snackbarHostState.showSnackbar(focusSentText) }
+                                                .onFailure { err ->
+                                                    err.message?.let { snackbarHostState.showSnackbar(it) }
+                                                }
+                                        }
+                                    },
+                                )
                             }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Undo,
-                            contentDescription = stringResource(R.string.pane_undo_cp),
-                            tint = colors.textSecondary,
-                        )
+                        }
                     }
-                    IconButton(
-                        onClick = {
-                            scope.launch {
-                                repository.focusPane(paneId)
-                                    .onSuccess { snackbarHostState.showSnackbar(focusSentText) }
-                                    .onFailure { err ->
-                                        err.message?.let { snackbarHostState.showSnackbar(it) }
-                                    }
-                            }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DesktopWindows,
-                            contentDescription = stringResource(R.string.pane_focus_desktop),
-                            tint = colors.textSecondary,
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
-            )
+                }
+                HorizontalDivider(thickness = 1.dp, color = colors.border)
+            }
         },
     ) { padding ->
         Column(
@@ -379,14 +471,16 @@ fun PaneDetailScreen(
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
-            // Terminal output tail viewport
+            // Terminal output viewport
+            val terminalShape = RoundedCornerShape(10.dp)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colors.terminalBackground),
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .clip(terminalShape)
+                    .background(colors.terminalBackground)
+                    .border(1.dp, colors.terminalDivider, terminalShape),
             ) {
                 when {
                     paneMissing -> {
@@ -400,7 +494,7 @@ fun PaneDetailScreen(
                         )
                     }
 
-                    lines.isEmpty() -> {
+                    displayItems.isEmpty() -> {
                         Text(
                             text = stringResource(R.string.pane_empty_tail),
                             style = TerminalMonoStyle,
@@ -411,7 +505,7 @@ fun PaneDetailScreen(
                         )
                     }
 
-                    else -> {
+                    wrapMode -> {
                         SelectionContainer {
                             LazyColumn(
                                 state = listState,
@@ -419,12 +513,52 @@ fun PaneDetailScreen(
                                 contentPadding = PaddingValues(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                itemsIndexed(lines) { index, line ->
-                                    Text(
-                                        text = line,
-                                        style = TerminalMonoStyle,
-                                        color = colors.terminalText,
-                                    )
+                                itemsIndexed(displayItems) { _, item ->
+                                    when (item) {
+                                        TerminalDisplayItem.Divider -> {
+                                            HorizontalDivider(
+                                                thickness = 1.dp,
+                                                color = colors.terminalDivider,
+                                                modifier = Modifier.padding(vertical = 6.dp),
+                                            )
+                                        }
+
+                                        is TerminalDisplayItem.TextLine -> {
+                                            Text(
+                                                text = item.text,
+                                                style = TerminalMonoStyle,
+                                                color = colors.terminalText,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        SelectionContainer {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .horizontalScroll(rememberScrollState()),
+                            ) {
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier.fillMaxHeight(),
+                                    contentPadding = PaddingValues(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    itemsIndexed(displayItems) { _, item ->
+                                        if (item is TerminalDisplayItem.TextLine) {
+                                            Text(
+                                                text = item.text,
+                                                style = TerminalMonoStyle,
+                                                color = colors.terminalText,
+                                                softWrap = false,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -432,24 +566,33 @@ fun PaneDetailScreen(
                 }
             }
 
-            // Approval banner
+            // Focused approval dock
             if (currentState == PaneState.WAITING || !currentSnippet.isNullOrBlank()) {
-                Surface(
+                val approvalShape = RoundedCornerShape(10.dp)
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    color = colors.waiting.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, colors.waiting.copy(alpha = 0.45f)),
+                        .height(IntrinsicSize.Min)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .clip(approvalShape)
+                        .background(colors.surface)
+                        .border(1.dp, colors.waiting.copy(alpha = 0.45f), approvalShape),
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .fillMaxHeight()
+                            .background(colors.waiting),
+                    )
                     Column(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = stringResource(R.string.pane_approval_header),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.waiting,
                         )
                         if (!currentSnippet.isNullOrBlank()) {
@@ -465,77 +608,70 @@ fun PaneDetailScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Button(
+                            ZincCompactActionButton(
+                                text = stringResource(R.string.action_yes),
                                 onClick = { sendApproval(ApprovalAction.YES) },
                                 enabled = !isSending,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.waiting,
-                                    contentColor = Color(0xFF09090B),
-                                ),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                containerColor = colors.waiting,
+                                contentColor = Color(0xFF0A0A0C),
                                 modifier = Modifier.weight(1f),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.action_yes),
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                )
-                            }
-                            OutlinedButton(
+                            )
+                            ZincCompactActionButton(
+                                text = stringResource(R.string.action_yes_save),
                                 onClick = { sendApproval(ApprovalAction.YES_SAVE) },
                                 enabled = !isSending,
-                                border = BorderStroke(1.dp, colors.waiting.copy(alpha = 0.6f)),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1.25f),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.action_yes_save),
-                                    color = colors.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            OutlinedButton(
+                                containerColor = colors.surfaceElevated,
+                                borderColor = colors.border,
+                                contentColor = colors.textPrimary,
+                                modifier = Modifier.weight(1.3f),
+                            )
+                            ZincCompactActionButton(
+                                text = stringResource(R.string.action_no),
                                 onClick = { sendApproval(ApprovalAction.NO) },
                                 enabled = !isSending,
-                                border = BorderStroke(1.dp, colors.error.copy(alpha = 0.6f)),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.action_no),
-                                    color = colors.error,
-                                    maxLines = 1,
-                                )
-                            }
+                                containerColor = Color.Transparent,
+                                borderColor = colors.error.copy(alpha = 0.45f),
+                                contentColor = colors.error,
+                            )
                         }
                     }
                 }
             }
 
-            HorizontalDivider(color = colors.border)
+            HorizontalDivider(thickness = 1.dp, color = colors.border)
 
-            // Compact TUI Keybar
+            // Tactile monochrome TUI keybar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 TUI_KEYBAR_ITEMS.forEach { item ->
                     val label = item.labelRes?.let { stringResource(it) } ?: item.rawLabel.orEmpty()
-                    Surface(
-                        onClick = { sendKey(item.key) },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (item.isDanger) colors.error.copy(alpha = 0.14f) else colors.surface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (item.isDanger) colors.error.copy(alpha = 0.45f) else colors.border,
-                        ),
+                    val keyShape = RoundedCornerShape(8.dp)
+                    Box(
+                        modifier = Modifier
+                            .tactileSurface(
+                                shape = keyShape,
+                                backgroundColor = if (item.isDanger) {
+                                    colors.error.copy(alpha = 0.10f)
+                                } else {
+                                    colors.surfaceElevated
+                                },
+                                borderColor = if (item.isDanger) {
+                                    colors.error.copy(alpha = 0.40f)
+                                } else {
+                                    colors.border
+                                },
+                                onClick = { sendKey(item.key) },
+                            )
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = label,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Medium,
@@ -546,26 +682,50 @@ fun PaneDetailScreen(
                 }
             }
 
-            // Prompt composer with voice input + send button
+            // Sleek integrated prompt composer
+            val composerShape = RoundedCornerShape(14.dp)
+            val canSend = promptText.isNotBlank() && !isSending
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                    .padding(start = 10.dp, end = 10.dp, bottom = 10.dp)
+                    .clip(composerShape)
+                    .background(colors.inputBg)
+                    .border(1.dp, colors.border, composerShape)
+                    .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                OutlinedTextField(
-                    value = promptText,
-                    onValueChange = { promptText = it },
-                    placeholder = { Text(stringResource(R.string.pane_prompt_placeholder)) },
-                    singleLine = false,
-                    maxLines = 3,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { sendPrompt() }),
-                    modifier = Modifier.weight(1f),
-                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (promptText.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.pane_prompt_placeholder),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        value = promptText,
+                        onValueChange = { promptText = it },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+                        cursorBrush = SolidColor(colors.textPrimary),
+                        maxLines = 4,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { sendPrompt() }),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
 
-                IconButton(
+                TopBarActionButton(
+                    icon = Icons.Rounded.Mic,
+                    contentDescription = stringResource(R.string.pane_voice_input),
                     onClick = {
                         val intent = VoicePromptController.buildSpeechIntent(voicePromptText)
                         try {
@@ -578,33 +738,25 @@ fun PaneDetailScreen(
                             }
                         }
                     },
+                )
+
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .tactileSurface(
+                            shape = RoundedCornerShape(10.dp),
+                            backgroundColor = if (canSend) colors.textPrimary else colors.surfaceElevated,
+                            enabled = canSend,
+                            onClick = { sendPrompt() },
+                        ),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Mic,
-                        contentDescription = stringResource(R.string.pane_voice_input),
-                        tint = colors.textSecondary,
+                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = stringResource(R.string.pane_send),
+                        tint = if (canSend) colors.background else colors.textMuted,
+                        modifier = Modifier.size(18.dp),
                     )
-                }
-
-                Spacer(Modifier.width(2.dp))
-
-                Surface(
-                    onClick = { sendPrompt() },
-                    enabled = promptText.isNotBlank() && !isSending,
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (promptText.isNotBlank() && !isSending) colors.working else colors.surfaceElevated,
-                ) {
-                    Box(
-                        modifier = Modifier.padding(12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = stringResource(R.string.pane_send),
-                            tint = if (promptText.isNotBlank() && !isSending) Color.White else colors.textMuted,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
                 }
             }
         }
@@ -613,29 +765,67 @@ fun PaneDetailScreen(
     diffDialog?.let { diff ->
         AlertDialog(
             onDismissRequest = { diffDialog = null },
-            title = { Text(stringResource(R.string.pane_diff_title, diff.branch.ifBlank { diff.paneId })) },
+            containerColor = colors.surface,
+            titleContentColor = colors.textPrimary,
+            title = {
+                Text(
+                    text = stringResource(R.string.pane_diff_title, diff.branch.ifBlank { diff.paneId }),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     if (diff.truncated) {
                         Text(
                             text = stringResource(R.string.pane_truncated),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodySmall,
                             color = colors.waiting,
-                            modifier = Modifier.padding(bottom = 6.dp),
+                            modifier = Modifier.padding(bottom = 8.dp),
                         )
                     }
+                    val diffLines = remember(diff.diff) {
+                        diff.diff.ifBlank { "" }.lines()
+                    }
                     SelectionContainer {
-                        Text(
-                            text = diff.diff.ifBlank { stringResource(R.string.pane_diff_empty) },
-                            style = TerminalMonoStyle,
-                            color = colors.textPrimary,
-                        )
+                        if (diff.diff.isBlank()) {
+                            Text(
+                                text = stringResource(R.string.pane_diff_empty),
+                                style = TerminalMonoStyle,
+                                color = colors.textSecondary,
+                            )
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colors.terminalBackground)
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                            ) {
+                                diffLines.forEach { line ->
+                                    val lineColor = when {
+                                        line.startsWith("+") && !line.startsWith("+++") -> colors.done
+                                        line.startsWith("-") && !line.startsWith("---") -> colors.error
+                                        line.startsWith("@@") -> colors.working
+                                        else -> colors.terminalText
+                                    }
+                                    Text(
+                                        text = line,
+                                        style = TerminalMonoStyle,
+                                        color = lineColor,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { diffDialog = null }) {
-                    Text(stringResource(R.string.pane_close))
+                    Text(
+                        text = stringResource(R.string.pane_close),
+                        color = colors.textPrimary,
+                    )
                 }
             },
         )

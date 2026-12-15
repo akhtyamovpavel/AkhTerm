@@ -1,13 +1,29 @@
 //! Multi-threaded zero-crate TCP/HTTP/SSE server bridged safely to the GTK main loop.
 
 use std::collections::VecDeque;
+use std::ffi::{c_int, c_ulong};
 use std::io;
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+#[repr(C)]
+struct PollFd {
+    fd: c_int,
+    events: i16,
+    revents: i16,
+}
+
+const POLLIN: i16 = 0x0001;
+const ACCEPT_POLL_MS: c_int = 50;
+
+extern "C" {
+    fn poll(fds: *mut PollFd, nfds: c_ulong, timeout: c_int) -> c_int;
+}
 
 use crate::remote::auth::{local_hostname, preferred_qr_host, PairedDevice, RemoteAuthStore, PAIRING_TTL_SECS};
 use crate::remote::http::{
@@ -60,6 +76,7 @@ fn parse_bind_addr(bind_ip: &str, port: u16) -> io::Result<SocketAddr> {
 impl RemoteServer {
     pub fn start(bind_ip: String, port: u16, devices_path: PathBuf, on_wake: Option<WakeFn>) -> io::Result<Self> {
         let listener = TcpListener::bind(parse_bind_addr(&bind_ip, port)?)?;
+        listener.set_nonblocking(true)?;
         let actual_port = listener.local_addr()?.port();
         let host_name = local_hostname();
         let auth = Arc::new(Mutex::new(RemoteAuthStore::load(devices_path)));
@@ -68,7 +85,7 @@ impl RemoteServer {
         let shutdown = Arc::new(AtomicBool::new(false));
         let ctx = Arc::new(WorkerCtx {
             host_name: host_name.clone(), auth: Arc::clone(&auth), sse: Arc::clone(&sse),
-            queue: Arc::clone(&queue), on_wake,
+            queue: Arc::clone(&queue), shutdown: Arc::clone(&shutdown), on_wake,
         });
         let handle = spawn_accept_loop(listener, ctx, Arc::clone(&shutdown))?;
         Ok(Self { bind_ip, port: actual_port, host_name, auth, sse, queue, shutdown, accept_thread: Some(handle) })
@@ -129,14 +146,23 @@ impl RemoteServer {
     }
 }
 
+fn fail_pending_requests(queue: &BridgeQueue) {
+    let pending: Vec<PendingRemoteRequest> =
+        queue.lock().map_or_else(|_| Vec::new(), |mut q| q.drain(..).collect());
+    for item in pending {
+        item.respond(RemoteBridgeResponse::Error("server shutting down".into()));
+    }
+}
+
 impl Drop for RemoteServer {
     fn drop(&mut self) {
         self.shutdown.store(true, Ordering::Release);
         self.sse.close_all();
-        let _ = TcpStream::connect((self.bind_ip.as_str(), self.port));
+        fail_pending_requests(&self.queue);
         if let Some(handle) = self.accept_thread.take() {
             let _ = handle.join();
         }
+        fail_pending_requests(&self.queue);
     }
 }
 
@@ -145,6 +171,7 @@ struct WorkerCtx {
     auth: Arc<Mutex<RemoteAuthStore>>,
     sse: Arc<SseHub>,
     queue: BridgeQueue,
+    shutdown: Arc<AtomicBool>,
     on_wake: Option<WakeFn>,
 }
 
@@ -159,14 +186,40 @@ fn spawn_accept_loop(
         .spawn(move || accept_loop(listener, ctx, shutdown, active))
 }
 
+fn drain_accepted(
+    listener: &TcpListener,
+    ctx: &Arc<WorkerCtx>,
+    shutdown: &Arc<AtomicBool>,
+    active: &Arc<AtomicUsize>,
+) {
+    while !shutdown.load(Ordering::Acquire) {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let _ = stream.set_nonblocking(false);
+                spawn_http_worker(stream, ctx, active);
+            }
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => {
+                thread::sleep(Duration::from_millis(25));
+                break;
+            }
+        }
+    }
+}
+
 fn accept_loop(listener: TcpListener, ctx: Arc<WorkerCtx>, shutdown: Arc<AtomicBool>, active: Arc<AtomicUsize>) {
-    for incoming in listener.incoming() {
+    let fd = listener.as_raw_fd();
+    while !shutdown.load(Ordering::Acquire) {
+        let mut pfd = PollFd { fd, events: POLLIN, revents: 0 };
+        let ready = unsafe { poll(&mut pfd, 1, ACCEPT_POLL_MS) };
         if shutdown.load(Ordering::Acquire) {
             break;
         }
-        if let Ok(stream) = incoming {
-            spawn_http_worker(stream, &ctx, &active);
+        if ready <= 0 {
+            continue;
         }
+        drain_accepted(&listener, &ctx, &shutdown, &active);
     }
 }
 
@@ -196,7 +249,7 @@ fn dispatch_client_http(req: &crate::remote::http::HttpRequest, ctx: &WorkerCtx)
         &ctx.host_name,
         env!("CARGO_PKG_VERSION"),
         |dev_id| ctx.sse.disconnect_device(dev_id),
-        |breq| enqueue_and_wait(breq, &ctx.queue, ctx.on_wake.as_ref()),
+        |breq| enqueue_and_wait(breq, ctx),
     )
 }
 
@@ -207,7 +260,7 @@ fn attach_sse_client(
     last_event_id: Option<u64>,
     ctx: &WorkerCtx,
 ) {
-    let snap = match enqueue_and_wait(RemoteBridgeRequest::Status, &ctx.queue, ctx.on_wake.as_ref()) {
+    let snap = match enqueue_and_wait(RemoteBridgeRequest::Status, ctx) {
         RemoteBridgeResponse::Status(s) => Some(encode_status_json(&s)),
         _ => None,
     };
@@ -229,10 +282,18 @@ fn handle_tcp_client(mut stream: TcpStream, ctx: &WorkerCtx) {
     }
 }
 
-fn push_bridge_request(request: RemoteBridgeRequest, queue: &BridgeQueue, on_wake: Option<&WakeFn>) -> Option<ReplySlot> {
+fn push_bridge_request(request: RemoteBridgeRequest, ctx: &WorkerCtx) -> Option<ReplySlot> {
+    if ctx.shutdown.load(Ordering::Acquire) {
+        return None;
+    }
     let reply: ReplySlot = Arc::new((Mutex::new(None), Condvar::new()));
-    queue.lock().ok()?.push_back(PendingRemoteRequest { request, reply: Arc::clone(&reply) });
-    if let Some(wake) = on_wake {
+    let mut guard = ctx.queue.lock().ok()?;
+    if ctx.shutdown.load(Ordering::Acquire) {
+        return None;
+    }
+    guard.push_back(PendingRemoteRequest { request, reply: Arc::clone(&reply) });
+    drop(guard);
+    if let Some(wake) = ctx.on_wake.as_ref() {
         wake();
     }
     Some(reply)
@@ -247,10 +308,10 @@ fn wait_for_reply(reply: &ReplySlot) -> RemoteBridgeResponse {
     }
 }
 
-fn enqueue_and_wait(request: RemoteBridgeRequest, queue: &BridgeQueue, on_wake: Option<&WakeFn>) -> RemoteBridgeResponse {
-    match push_bridge_request(request, queue, on_wake) {
+fn enqueue_and_wait(request: RemoteBridgeRequest, ctx: &WorkerCtx) -> RemoteBridgeResponse {
+    match push_bridge_request(request, ctx) {
         Some(reply) => wait_for_reply(&reply),
-        None => RemoteBridgeResponse::Error("bridge lock poisoned".into()),
+        None => RemoteBridgeResponse::Error("server shutting down".into()),
     }
 }
 
@@ -276,6 +337,23 @@ mod tests {
         assert!(health.contains("200 OK") && health.contains("\"api_version\":1"));
         assert!(http_get(srv.port(), "/").contains("AkhTerm Remote"));
         drop(srv);
+        let _ = std::fs::remove_file(&store_path);
+    }
+
+    #[test]
+    fn drop_completes_quickly_when_bound_ip_is_unreachable_and_allows_rebind() {
+        let store_path = std::env::temp_dir().join(format!("akhterm-srv-rebind-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&store_path);
+        let mut srv = RemoteServer::start("127.0.0.1".into(), 0, store_path.clone(), None).unwrap();
+        let port = srv.port();
+        srv.bind_ip = "203.0.113.1".into();
+        let started = Instant::now();
+        drop(srv);
+        assert!(started.elapsed() < Duration::from_secs(1), "drop took {:?}", started.elapsed());
+
+        let srv2 = RemoteServer::start("127.0.0.2".into(), port, store_path.clone(), None).unwrap();
+        assert_eq!(srv2.port(), port);
+        drop(srv2);
         let _ = std::fs::remove_file(&store_path);
     }
 }

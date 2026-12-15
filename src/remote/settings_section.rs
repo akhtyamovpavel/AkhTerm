@@ -252,6 +252,7 @@ fn connect_signals(state: &Rc<RemoteSectionState>) {
             g_signal_connect_data(w, sig.as_ptr(), cb, ptr, drop_state as *const c_void, 0);
         }
     };
+    connect(state.root, c"destroy", on_root_destroy as *const c_void);
     connect(state.enable_sw, c"notify::active", on_notify_active as *const c_void);
     connect(state.mute_sw, c"notify::active", on_notify_active as *const c_void);
     connect(state.bind_combo, c"changed", on_widget_changed as *const c_void);
@@ -265,14 +266,25 @@ extern "C" fn drop_state(data: *mut c_void, _closure: *mut c_void) {
     }
 }
 
+extern "C" fn on_root_destroy(_w: *mut GtkWidget, data: *mut c_void) {
+    if !data.is_null() {
+        let state = unsafe { &*data.cast::<RemoteSectionState>() };
+        state.updating.set(true);
+    }
+}
+
 extern "C" fn on_notify_active(_sw: *mut GtkWidget, _pspec: *mut c_void, data: *mut c_void) {
-    let state = unsafe { &*data.cast::<RemoteSectionState>() };
-    handle_change(state);
+    if !data.is_null() {
+        let state = unsafe { &*data.cast::<RemoteSectionState>() };
+        handle_change(state);
+    }
 }
 
 extern "C" fn on_widget_changed(_w: *mut GtkWidget, data: *mut c_void) {
-    let state = unsafe { &*data.cast::<RemoteSectionState>() };
-    handle_change(state);
+    if !data.is_null() {
+        let state = unsafe { &*data.cast::<RemoteSectionState>() };
+        handle_change(state);
+    }
 }
 
 extern "C" fn on_qr_btn_clicked(_btn: *mut GtkWidget, _data: *mut c_void) {

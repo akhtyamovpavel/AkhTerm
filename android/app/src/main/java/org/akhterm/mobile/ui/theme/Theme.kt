@@ -17,11 +17,11 @@ import org.akhterm.mobile.data.model.ThemeMode
 val LocalAkhTermColors = staticCompositionLocalOf { DarkAkhTermColors }
 
 private val DarkColorScheme = darkColorScheme(
-    primary = BlueWorking,
-    onPrimary = Color.White,
-    secondary = VioletAccent,
-    onSecondary = Color.White,
-    tertiary = AmberWaiting,
+    primary = ZincDarkTextPrimary,
+    onPrimary = ZincDarkBg,
+    secondary = ZincDarkTextSecondary,
+    onSecondary = ZincDarkBg,
+    tertiary = AmberWaitingDark,
     background = ZincDarkBg,
     onBackground = ZincDarkTextPrimary,
     surface = ZincDarkSurface,
@@ -29,16 +29,16 @@ private val DarkColorScheme = darkColorScheme(
     surfaceVariant = ZincDarkSurfaceElevated,
     onSurfaceVariant = ZincDarkTextSecondary,
     outline = ZincDarkBorder,
-    error = RedError,
-    onError = Color.White,
+    error = CrimsonErrorDark,
+    onError = ZincDarkBg,
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Color(0xFF2563EB),
+    primary = ZincLightTextPrimary,
     onPrimary = Color.White,
-    secondary = Color(0xFF7C3AED),
+    secondary = ZincLightTextSecondary,
     onSecondary = Color.White,
-    tertiary = Color(0xFFD97706),
+    tertiary = AmberWaitingLight,
     background = ZincLightBg,
     onBackground = ZincLightTextPrimary,
     surface = ZincLightSurface,
@@ -46,7 +46,7 @@ private val LightColorScheme = lightColorScheme(
     surfaceVariant = ZincLightSurfaceElevated,
     onSurfaceVariant = ZincLightTextSecondary,
     outline = ZincLightBorder,
-    error = Color(0xFFDC2626),
+    error = CrimsonErrorLight,
     onError = Color.White,
 )
 

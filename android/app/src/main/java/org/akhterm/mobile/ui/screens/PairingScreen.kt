@@ -5,19 +5,22 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,21 +28,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -53,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -65,6 +62,10 @@ import org.akhterm.mobile.data.network.ApiException
 import org.akhterm.mobile.data.pairing.PairingPayload
 import org.akhterm.mobile.data.pairing.QrPairingParser
 import org.akhterm.mobile.data.repository.RemoteRepository
+import org.akhterm.mobile.ui.components.ZincPrimaryButton
+import org.akhterm.mobile.ui.components.ZincSecondaryButton
+import org.akhterm.mobile.ui.components.ZincSegmentedTabs
+import org.akhterm.mobile.ui.components.zincTextFieldColors
 import org.akhterm.mobile.ui.theme.LocalAkhTermColors
 
 @Composable
@@ -78,7 +79,7 @@ fun PairingScreen(
     val colors = LocalAkhTermColors.current
     val scope = rememberCoroutineScope()
 
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = QR, 1 = Manual
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var serverUrl by rememberSaveable { mutableStateOf("") }
     var pairingCode by rememberSaveable { mutableStateOf("") }
     var deviceName by rememberSaveable {
@@ -183,100 +184,83 @@ fun PairingScreen(
                 .padding(padding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = colors.surface,
-                    border = BorderStroke(1.dp, colors.border),
+            // Architectural masthead
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.surfaceElevated)
+                        .border(1.dp, colors.border, RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier.padding(10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Terminal,
-                            contentDescription = null,
-                            tint = colors.accent,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-                }
-                Column {
-                    Text(
-                        text = stringResource(R.string.pairing_title),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = colors.textPrimary,
-                    )
-                    Text(
-                        text = stringResource(R.string.pairing_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary,
+                    Icon(
+                        imageVector = Icons.Rounded.Terminal,
+                        contentDescription = null,
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(21.dp),
                     )
                 }
+                Text(
+                    text = stringResource(R.string.pairing_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = stringResource(R.string.pairing_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary,
+                )
             }
 
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    icon = { Icon(Icons.Rounded.QrCodeScanner, contentDescription = null) },
-                ) {
-                    Text(stringResource(R.string.pairing_tab_qr))
-                }
-                SegmentedButton(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                ) {
-                    Text(stringResource(R.string.pairing_tab_manual))
-                }
-            }
+            ZincSegmentedTabs(
+                labels = listOf(
+                    stringResource(R.string.pairing_tab_qr),
+                    stringResource(R.string.pairing_tab_manual),
+                ),
+                icons = listOf(Icons.Rounded.QrCodeScanner, Icons.Rounded.Edit),
+                selectedIndex = selectedTab,
+                onSelect = { selectedTab = it },
+            )
 
             if (selectedTab == 0) {
-                Surface(
+                val qrShape = RoundedCornerShape(14.dp)
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(300.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.surface,
-                    border = BorderStroke(1.dp, colors.border),
+                        .height(300.dp)
+                        .clip(qrShape)
+                        .background(colors.surface)
+                        .border(1.dp, colors.border, qrShape),
                 ) {
                     if (hasCameraPermission) {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            QrScannerPreview(
-                                enabled = !isPairing,
-                                onQrDetected = ::handleQrRaw,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(16.dp)),
+                        QrScannerPreview(
+                            enabled = !isPairing,
+                            onQrDetected = ::handleQrRaw,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .background(colors.background.copy(alpha = 0.82f))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.pairing_qr_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textPrimary,
                             )
-                            Surface(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(12.dp),
-                                shape = RoundedCornerShape(999.dp),
-                                color = colors.background.copy(alpha = 0.85f),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.pairing_qr_hint),
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.textPrimary,
-                                )
-                            }
                         }
                     } else {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(20.dp),
+                                .padding(24.dp),
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -284,9 +268,9 @@ fun PairingScreen(
                                 imageVector = Icons.Rounded.CameraAlt,
                                 contentDescription = null,
                                 tint = colors.textSecondary,
-                                modifier = Modifier.size(36.dp),
+                                modifier = Modifier.size(32.dp),
                             )
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(12.dp))
                             Text(
                                 text = stringResource(R.string.pairing_camera_title),
                                 style = MaterialTheme.typography.titleMedium,
@@ -298,174 +282,181 @@ fun PairingScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.textSecondary,
                             )
-                            Spacer(Modifier.height(14.dp))
-                            Button(
+                            Spacer(Modifier.height(16.dp))
+                            ZincPrimaryButton(
+                                text = stringResource(R.string.pairing_camera_grant),
                                 onClick = {
                                     cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                                 },
-                            ) {
-                                Text(stringResource(R.string.pairing_camera_grant))
-                            }
+                            )
                         }
                     }
                 }
             }
 
-            // Manual entry & connection test card (always accessible or primary on tab 1)
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = colors.surface,
-                border = BorderStroke(1.dp, colors.border),
+            // Connection form surface
+            val formShape = RoundedCornerShape(14.dp)
+            val fieldColors = zincTextFieldColors()
+            val fieldShape = RoundedCornerShape(10.dp)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(formShape)
+                    .background(colors.surface)
+                    .border(1.dp, colors.border, formShape)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                OutlinedTextField(
+                    value = serverUrl,
+                    onValueChange = { serverUrl = it },
+                    label = { Text(stringResource(R.string.pairing_url_label)) },
+                    placeholder = { Text(stringResource(R.string.pairing_url_placeholder)) },
+                    singleLine = true,
+                    shape = fieldShape,
+                    colors = fieldColors,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = pairingCode,
+                    onValueChange = { pairingCode = it },
+                    label = { Text(stringResource(R.string.pairing_code_label)) },
+                    placeholder = { Text(stringResource(R.string.pairing_code_placeholder)) },
+                    singleLine = true,
+                    shape = fieldShape,
+                    colors = fieldColors,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = deviceName,
+                    onValueChange = { deviceName = it },
+                    label = { Text(stringResource(R.string.pairing_device_name_label)) },
+                    singleLine = true,
+                    shape = fieldShape,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                feedbackSuccess?.let { msg ->
+                    FeedbackBanner(
+                        accent = colors.done,
+                        icon = Icons.Rounded.CheckCircle,
+                        message = msg,
+                    )
+                }
+
+                feedbackError?.let { msg ->
+                    FeedbackBanner(
+                        accent = colors.error,
+                        icon = Icons.Rounded.ErrorOutline,
+                        message = msg,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    OutlinedTextField(
-                        value = serverUrl,
-                        onValueChange = { serverUrl = it },
-                        label = { Text(stringResource(R.string.pairing_url_label)) },
-                        placeholder = { Text(stringResource(R.string.pairing_url_placeholder)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    OutlinedTextField(
-                        value = pairingCode,
-                        onValueChange = { pairingCode = it },
-                        label = { Text(stringResource(R.string.pairing_code_label)) },
-                        placeholder = { Text(stringResource(R.string.pairing_code_placeholder)) },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    OutlinedTextField(
-                        value = deviceName,
-                        onValueChange = { deviceName = it },
-                        label = { Text(stringResource(R.string.pairing_device_name_label)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    feedbackSuccess?.let { msg ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.done.copy(alpha = 0.12f))
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = colors.done,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = msg,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.done,
-                            )
-                        }
-                    }
-
-                    feedbackError?.let { msg ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.error.copy(alpha = 0.12f))
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
-                                contentDescription = null,
-                                tint = colors.error,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = msg,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.error,
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                val normalized = QrPairingParser.normalizeBaseUrl(serverUrl)
-                                if (normalized == null) {
-                                    feedbackError = context.getString(R.string.pairing_error_invalid_url)
-                                    feedbackSuccess = null
-                                    return@OutlinedButton
-                                }
-                                scope.launch {
-                                    isTesting = true
-                                    feedbackError = null
-                                    feedbackSuccess = null
-                                    val res = repository.testHealth(normalized)
-                                    isTesting = false
-                                    res.onSuccess { health ->
-                                        feedbackSuccess = context.getString(
-                                            R.string.pairing_health_ok,
-                                            health.version,
-                                            health.apiVersion,
-                                        )
-                                    }.onFailure { err ->
-                                        feedbackError = err.message ?: "Connection failed"
-                                    }
-                                }
-                            },
-                            enabled = !isTesting && !isPairing,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            if (isTesting) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                            } else {
-                                Text(stringResource(R.string.pairing_test_button))
+                    ZincSecondaryButton(
+                        text = stringResource(R.string.pairing_test_button),
+                        loading = isTesting,
+                        enabled = !isTesting && !isPairing,
+                        onClick = {
+                            val normalized = QrPairingParser.normalizeBaseUrl(serverUrl)
+                            if (normalized == null) {
+                                feedbackError = context.getString(R.string.pairing_error_invalid_url)
+                                feedbackSuccess = null
+                                return@ZincSecondaryButton
                             }
-                        }
-
-                        Button(
-                            onClick = { executePair(serverUrl, pairingCode) },
-                            enabled = !isPairing && !isTesting,
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.working),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            if (isPairing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                )
-                            } else {
-                                Text(stringResource(R.string.pairing_pair_button))
+                            scope.launch {
+                                isTesting = true
+                                feedbackError = null
+                                feedbackSuccess = null
+                                val res = repository.testHealth(normalized)
+                                isTesting = false
+                                res.onSuccess { health ->
+                                    feedbackSuccess = context.getString(
+                                        R.string.pairing_health_ok,
+                                        health.version,
+                                        health.apiVersion,
+                                    )
+                                }.onFailure { err ->
+                                    feedbackError = err.message ?: "Connection failed"
+                                }
                             }
-                        }
-                    }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
 
-                    Text(
-                        text = stringResource(R.string.pairing_cleartext_hint),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textMuted,
+                    ZincPrimaryButton(
+                        text = stringResource(R.string.pairing_pair_button),
+                        loading = isPairing,
+                        enabled = !isPairing && !isTesting,
+                        onClick = { executePair(serverUrl, pairingCode) },
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
+
+            Text(
+                text = stringResource(R.string.pairing_cleartext_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FeedbackBanner(
+    accent: Color,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    message: String,
+) {
+    val colors = LocalAkhTermColors.current
+    val shape = RoundedCornerShape(8.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .clip(shape)
+            .background(accent.copy(alpha = 0.08f))
+            .border(1.dp, accent.copy(alpha = 0.30f), shape),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .fillMaxHeight()
+                .background(accent),
+        )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textPrimary,
+            )
         }
     }
 }

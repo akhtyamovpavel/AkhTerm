@@ -126,9 +126,8 @@ fn start_server(settings: &RemoteSettings) -> Result<(), String> {
 }
 
 pub fn stop_server() {
-    if let Ok(mut slot) = server_slot().lock() {
-        let _ = slot.take();
-    }
+    let old = server_slot().lock().ok().and_then(|mut slot| slot.take());
+    drop(old);
     if let Ok(mut w) = watcher_slot().lock() {
         w.last_snapshot_json.clear();
         w.last_pane_states.clear();
@@ -384,11 +383,15 @@ fn build_pane_summary(s: &TermSession, p: &PaneRecord, active_tab: bool, now: In
     let state = state_label(s, p, now);
     let (approval_snippet, approval_kind) = resolve_pane_approval(p, &state, &visible);
     let (steps, active_tool, active_subagents) = pane_remote_steps(p);
+    let ssh_host = if !p.proc_info.ssh_host.is_empty() {
+        Some(p.proc_info.ssh_host.clone())
+    } else {
+        s.remote().map(|r| r.host.clone())
+    };
     RemotePaneSummary {
         pane_id: p.id.raw().to_string(), tab_id: s.id, tab_title: s.title.clone(), active_tab,
         focused_pane: active_tab && s.active_vte() == p.vte, agent: effective_pane_agent(p),
-        repo_name, branch_badge, is_worktree,
-        ssh_host: (!p.proc_info.ssh_host.is_empty()).then(|| p.proc_info.ssh_host.clone()),
+        repo_name, branch_badge, is_worktree, ssh_host,
         state, elapsed_secs: p.live_turn_secs(now).or(p.last_turn_secs),
         context_badge: p.telemetry.snapshot().compact_context_badge(), unread: p.unread,
         preview_lines: extract_preview_lines(&visible, 3), approval_snippet, approval_kind,
@@ -422,6 +425,10 @@ pub fn tail_lines_from_text(raw: &str, max_lines: usize) -> Vec<String> {
     while lines.last().is_some_and(String::is_empty) {
         lines.pop();
     }
+    let first_non_empty = lines.iter().position(|l| !l.is_empty()).unwrap_or(lines.len());
+    if first_non_empty > 0 {
+        lines.drain(0..first_non_empty);
+    }
     if lines.len() > cap {
         lines.drain(0..(lines.len() - cap));
     }
@@ -436,6 +443,12 @@ fn next_tail_seq(pane_id: &str) -> u64 {
     })
 }
 
+fn read_pane_tail_text(vte: *mut GtkWidget, visible: &str, max_lines: usize) -> Vec<String> {
+    let scrollback = crate::handoff::extract_vte_text(vte);
+    let source = if scrollback.trim().is_empty() { visible } else { scrollback.as_str() };
+    tail_lines_from_text(source, max_lines)
+}
+
 fn lookup_pane_tail(target: PaneId, max_lines: usize) -> Option<(String, Option<String>, Option<ApprovalKind>, Vec<String>)> {
     app_state::with_app(|app| {
         let now = Instant::now();
@@ -444,7 +457,7 @@ fn lookup_pane_tail(target: PaneId, max_lines: usize) -> Option<(String, Option<
             let visible = read_vte_visible_text(p.vte);
             let state = state_label(s, p, now);
             let (snippet, kind) = resolve_pane_approval(p, &state, &visible);
-            Some((state, snippet, kind, tail_lines_from_text(&visible, max_lines)))
+            Some((state, snippet, kind, read_pane_tail_text(p.vte, &visible, max_lines)))
         })
     })
     .flatten()
@@ -489,14 +502,42 @@ fn handle_approve(pane_id: &str, action: ApproveAction) -> RemoteBridgeResponse 
     RemoteBridgeResponse::OkJson(format!("{{\"ok\":true,\"pane_id\":\"{pane_id}\",\"action\":\"{}\"}}", action.as_str()))
 }
 
+extern "C" fn on_delayed_enter(data: *mut c_void) -> c_int {
+    if !data.is_null() {
+        let raw_id = unsafe { *Box::from_raw(data.cast::<u64>()) };
+        if let Ok((vte, _)) = find_pane_vte_and_kind(&raw_id.to_string()) {
+            feed_bytes(vte, b"\r");
+        }
+    }
+    0
+}
+
+fn schedule_delayed_enter(pane_id: &str, vte: *mut GtkWidget) {
+    if let Some(raw_id) = parse_pane_id_num(pane_id) {
+        let boxed = Box::into_raw(Box::new(raw_id)).cast::<c_void>();
+        unsafe { g_timeout_add(80, on_delayed_enter, boxed) };
+    } else {
+        feed_bytes(vte, b"\r");
+    }
+}
+
 fn handle_send(pane_id: &str, text: &str, enter: bool) -> RemoteBridgeResponse {
     let (vte, _) = match find_pane_vte_and_kind(pane_id) {
         Ok(pair) => pair,
         Err(m) => return RemoteBridgeResponse::NotFound(m),
     };
-    let payload = if enter { format!("{text}\r") } else { text.to_owned() };
-    feed_bytes(vte, payload.as_bytes());
-    RemoteBridgeResponse::OkJson(format!("{{\"ok\":true,\"pane_id\":\"{pane_id}\",\"bytes_sent\":{}}}", payload.len()))
+    let bytes_sent = text.len() + usize::from(enter);
+    if !text.is_empty() {
+        feed_bytes(vte, text.as_bytes());
+    }
+    if enter {
+        if text.is_empty() {
+            feed_bytes(vte, b"\r");
+        } else {
+            schedule_delayed_enter(pane_id, vte);
+        }
+    }
+    RemoteBridgeResponse::OkJson(format!("{{\"ok\":true,\"pane_id\":\"{pane_id}\",\"bytes_sent\":{bytes_sent}}}"))
 }
 
 pub fn send_pane_key(pane_id: &str, key: RemoteKey) -> Result<(), String> {

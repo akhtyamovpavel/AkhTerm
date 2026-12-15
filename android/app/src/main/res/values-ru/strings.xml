@@ -52,7 +52,7 @@
     <string name="state_idle">Простой</string>
     <string name="state_error">Ошибка</string>
     <string name="inbox_empty_title">Нет открытых панелей</string>
-    <string name="inbox_empty_body">Откройте вкладку терминала или запустите ИИ-агента в AkhTerm Desktop — они появятся здесь в реальном времени.</string>
+    <string name="inbox_empty_body">Откройте вкладку терминала или запустите ИИ-агента в AkhTerm Desktop, и они появятся здесь в реальном времени.</string>
     <string name="inbox_unauthorized_title">Устройство отвязано</string>
     <string name="inbox_unauthorized_body">Токен этого устройства был отозван на компьютере. Выполните привязку заново.</string>
     <string name="inbox_repair_button">Привязать снова</string>
@@ -71,6 +71,9 @@
     <string name="pane_focus_sent">Фокус переключён на ПК</string>
     <string name="pane_autoscroll_on">Автопрокрутка вкл.</string>
     <string name="pane_autoscroll_off">Автопрокрутка на паузе</string>
+    <string name="pane_wrap_on">Перенос строк вкл.</string>
+    <string name="pane_wrap_off">Горизонтальная прокрутка</string>
+    <string name="pane_more_actions">Ещё действия</string>
     <string name="pane_approval_header">Требуется подтверждение</string>
     <string name="pane_prompt_placeholder">Отправить команду или ответ…</string>
     <string name="pane_send">Отправить</string>
@@ -103,8 +106,8 @@
     <string name="settings_notifications_denied">Отключены</string>
     <string name="settings_theme_section">Оформление</string>
     <string name="settings_theme_system">Системная</string>
-    <string name="settings_theme_dark">Тёмная Zinc</string>
-    <string name="settings_theme_light">Светлая Zinc</string>
+    <string name="settings_theme_dark">Тёмная</string>
+    <string name="settings_theme_light">Светлая</string>
     <string name="settings_danger_section">Привязка устройства</string>
     <string name="settings_unpair_button">Отвязать устройство</string>
     <string name="settings_unpair_dialog_title">Отвязать это устройство?</string>
@@ -121,7 +124,7 @@
     <string name="notif_connection_waiting">Ждут подтверждения: %1$d</string>
     <string name="notif_connection_idle">Отслеживается панелей: %1$d</string>
     <string name="notif_connection_reconnecting">Переподключение к %1$s…</string>
-    <string name="notif_connection_unauthorized">Токен отозван — нажмите для привязки</string>
+    <string name="notif_connection_unauthorized">Токен отозван, нажмите для привязки</string>
     <string name="notif_action_approve">Да</string>
     <string name="notif_action_no">Нет</string>
     <string name="notif_action_reply">Ответить</string>
