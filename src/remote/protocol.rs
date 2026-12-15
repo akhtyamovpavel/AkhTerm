@@ -139,6 +139,7 @@ pub struct RemotePaneSummary {
     pub ssh_host: Option<String>,
     pub state: String,
     pub elapsed_secs: Option<u64>,
+    pub last_activity_unix: Option<u64>,
     pub context_badge: Option<String>,
     pub unread: bool,
     pub preview_lines: Vec<String>,
@@ -228,6 +229,7 @@ fn push_pane_runtime(out: &mut Vec<(String, JsonVal)>, p: &RemotePaneSummary) {
     out.push(("ssh_host".into(), j_opt_str(&p.ssh_host)));
     out.push(("state".into(), j_str(&p.state)));
     out.push(("elapsed_secs".into(), j_opt_u64(p.elapsed_secs)));
+    out.push(("last_activity_unix".into(), j_opt_u64(p.last_activity_unix)));
     out.push(("context_badge".into(), j_opt_str(&p.context_badge)));
     out.push(("unread".into(), JsonVal::Bool(p.unread)));
     out.push(("preview_lines".into(), j_str_array(&p.preview_lines)));
@@ -321,7 +323,8 @@ mod tests {
             pane_id: "1".into(), tab_id: 1, tab_title: "Проект".into(), active_tab: true,
             focused_pane: true, agent: "Claude Code".into(), repo_name: "akhterm-rs".into(),
             branch_badge: "main".into(), is_worktree: false, ssh_host: None, state: "waiting".into(),
-            elapsed_secs: Some(42), context_badge: Some("ctx 40k · cache 80%".into()),
+            elapsed_secs: Some(42), last_activity_unix: Some(1_765_000_000),
+            context_badge: Some("ctx 40k · cache 80%".into()),
             unread: true, preview_lines: vec!["Run test?".into()],
             approval_snippet: Some("Run test?".into()), approval_kind: Some(ApprovalKind::TuiMenu),
             steps: Vec::new(), active_tool: None, active_subagents: 0,
@@ -339,6 +342,7 @@ mod tests {
         let pane = &parsed.get("panes").unwrap().as_array().unwrap()[0];
         assert_eq!(pane.get("tab_title").and_then(JsonVal::as_str), Some("Проект"));
         assert_eq!(pane.get("approval_kind").and_then(JsonVal::as_str), Some("tui_menu"));
+        assert_eq!(pane.get("last_activity_unix").and_then(JsonVal::as_u64), Some(1_765_000_000));
     }
 
     #[test]

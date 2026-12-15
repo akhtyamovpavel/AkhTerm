@@ -129,6 +129,7 @@ data class RemotePaneSummary(
     @SerialName("ssh_host") val sshHost: String? = null,
     val state: PaneState,
     @SerialName("elapsed_secs") val elapsedSecs: Long? = null,
+    @SerialName("last_activity_unix") val lastActivityUnix: Long? = null,
     @SerialName("context_badge") val contextBadge: String? = null,
     val unread: Boolean = false,
     @SerialName("preview_lines") val previewLines: List<String> = emptyList(),

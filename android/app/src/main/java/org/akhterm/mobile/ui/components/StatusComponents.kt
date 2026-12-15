@@ -150,3 +150,18 @@ fun formatElapsed(seconds: Long?): String? {
         }
     }
 }
+
+fun formatLastActivity(
+    lastActivityUnix: Long?,
+    nowSecs: Long = System.currentTimeMillis() / 1000L,
+    justNowLabel: String = "now",
+): String? {
+    if (lastActivityUnix == null || lastActivityUnix <= 0L) return null
+    val delta = (nowSecs - lastActivityUnix).coerceAtLeast(0L)
+    return when {
+        delta < 45L -> justNowLabel
+        delta < 3600L -> "${delta / 60L}m"
+        delta < 86_400L -> "${delta / 3600L}h"
+        else -> "${delta / 86_400L}d"
+    }
+}
