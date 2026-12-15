@@ -93,7 +93,9 @@ pub(crate) use ui::{
     about, context_menu, i18n, palette, search_bar, settings_dialog, ssh_ui, sys_monitor_ui, theme,
     theme_mode, topbar, ui_font, ui_text, update_banner,
 };
-pub(crate) use workspace::{sidebar, sidebar_folders, tab_order, tab_strip, tabs};
+pub(crate) use workspace::{
+    pane_restore, pane_restore_proc, sidebar, sidebar_folders, tab_order, tab_strip, tabs,
+};
 
 use std::cell::Cell;
 use std::ffi::{c_int, c_void, CString};

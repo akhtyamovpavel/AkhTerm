@@ -291,6 +291,7 @@ impl TermSession {
         TabMeta {
             pinned_title: self.pinned_title.clone(),
             splits,
+            panes: Vec::new(),
         }
     }
 
@@ -554,25 +555,40 @@ fn session_tap_sink() -> crate::pty_tap::PtyTapSink {
     }
 }
 
-fn spawn_vte_command(vte: *mut GtkWidget, cwd: &str, argv_strs: &[&str]) -> i32 {
+fn spawn_vte_command(
+    vte: *mut GtkWidget,
+    cwd: &str,
+    argv_strs: &[&str],
+    extra_env: &[(String, String)],
+) -> i32 {
     let pane_id = crate::pane_registry::allocate_global_pane_id();
     crate::pane_registry::remember_spawned_pane_id(vte, pane_id);
-    crate::pty_tap::spawn_vte_with_tap_for_pane(
+    crate::pty_tap::spawn_vte_with_tap_env(
         vte,
         cwd,
         argv_strs,
         Some(pane_id.raw()),
+        extra_env,
         session_tap_sink(),
     )
 }
 
+#[cfg(test)]
 pub fn create_vte_widget(cwd: &str, argv_strs: &[&str]) -> (*mut GtkWidget, i32) {
+    create_vte_widget_with_env(cwd, argv_strs, &[])
+}
+
+pub fn create_vte_widget_with_env(
+    cwd: &str,
+    argv_strs: &[&str],
+    extra_env: &[(String, String)],
+) -> (*mut GtkWidget, i32) {
     unsafe {
         let vte = vte_terminal_new();
         apply_vte_style(vte);
         register_vte_url_matches(vte);
         crate::file_drop::setup_vte_file_drop(vte);
-        let pid = spawn_vte_command(vte, cwd, argv_strs);
+        let pid = spawn_vte_command(vte, cwd, argv_strs, extra_env);
         event_link::connect(vte, pid, cwd);
         crate::tmux_copy::attach_vte_handlers(vte);
         crate::gutter_ticks::attach_vte_draw(vte);

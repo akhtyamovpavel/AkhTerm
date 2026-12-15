@@ -444,12 +444,26 @@ fn apply_akhterm_ctl_env(cmd: &mut Command, pane_id: Option<u64>) {
     }
 }
 
-fn spawn_child_process(cwd: &str, argv: &[&str], child_slave: c_int, pane_id: Option<u64>) -> Option<i32> {
+fn spawn_child_process(
+    cwd: &str,
+    argv: &[&str],
+    child_slave: c_int,
+    pane_id: Option<u64>,
+    extra_env: &[(String, String)],
+) -> Option<i32> {
     let prog = *argv.first()?;
     let mut cmd = Command::new(prog);
     cmd.args(&argv[1..])
         .env("TERM", "xterm-256color")
         .env("COLORTERM", "truecolor");
+    if !extra_env.is_empty() {
+        for key in crate::pane_restore::PROXY_ENV_KEYS {
+            cmd.env_remove(key);
+        }
+        for (k, v) in extra_env {
+            cmd.env(k, v);
+        }
+    }
     apply_akhterm_ctl_env(&mut cmd, pane_id);
     if !cwd.is_empty() {
         cmd.current_dir(cwd);
@@ -711,6 +725,17 @@ pub fn spawn_vte_with_tap_for_pane(
     pane_id: Option<u64>,
     sink: PtyTapSink,
 ) -> i32 {
+    spawn_vte_with_tap_env(vte, cwd, argv, pane_id, &[], sink)
+}
+
+pub fn spawn_vte_with_tap_env(
+    vte: *mut GtkWidget,
+    cwd: &str,
+    argv: &[&str],
+    pane_id: Option<u64>,
+    extra_env: &[(String, String)],
+    sink: PtyTapSink,
+) -> i32 {
     if vte.is_null() || argv.is_empty() {
         return 0;
     }
@@ -728,7 +753,7 @@ pub fn spawn_vte_with_tap_for_pane(
         close_fd_pair(child_slave, -1);
         return 0;
     }
-    finish_tap_spawn(vte, cwd, argv, pane_id, vte_slave, child_master, child_slave, sink)
+    finish_tap_spawn(vte, cwd, argv, pane_id, extra_env, vte_slave, child_master, child_slave, sink)
 }
 
 fn prepare_tap_fds(vte_slave: c_int, child_master: c_int, child_slave: c_int) {
@@ -744,12 +769,13 @@ fn finish_tap_spawn(
     cwd: &str,
     argv: &[&str],
     pane_id: Option<u64>,
+    extra_env: &[(String, String)],
     vte_slave: c_int,
     child_master: c_int,
     child_slave: c_int,
     sink: PtyTapSink,
 ) -> i32 {
-    let pid_opt = spawn_child_process(cwd, argv, child_slave, pane_id);
+    let pid_opt = spawn_child_process(cwd, argv, child_slave, pane_id, extra_env);
     unsafe { close(child_slave) };
     let Some(pid) = pid_opt else {
         close_fd_pair(vte_slave, child_master);
