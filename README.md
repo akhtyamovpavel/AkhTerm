@@ -41,7 +41,7 @@ AkhTerm is a native Linux terminal built with **Rust**, **GTK 3**, and **VTE 2.9
 
 ### Splits, Tabs & Remote Sessions
 - **Local & Remote Splits:** Split panes vertically (`Ctrl+Shift+D`) or horizontally (`Ctrl+Shift+E`) in the foreground directory across local shells, plain `SSH` tabs, and remote `tmux` tabs (attaching grouped `tmux` sessions so splits share server windows with independent focus).
-- **Layout Persistence, Drag Reorder & Project Folders:** Restores tab order, active tab, pinned custom titles, nested split trees, and local directories (`tabs-v2`). Hold-and-drag reorders tabs in both the top tab strip and the vertical sidebar, while local tabs automatically group into collapsible project folders (with `git worktree` roots merged under their primary repo and a `+` button to open a tab in that folder).
+- **Layout, Bound Agent Session & Proxy Persistence (`tabs-v2`):** Restores tab order, active tab, pinned custom titles, nested split trees, local directories, allowlisted interactive TUI/CLI apps (`nvim`, `btop`, `k9s`, `lazygit`, `tmux`, `ssh`, etc.), bound AI agent sessions (`agy --conversation`, `claude --resume`, `codex resume`, `opencode -s`, `kimi --session`, `dsh tui --resume`), and per-pane `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` environment across restarts. Hold-and-drag reorders tabs in both the top tab strip and the vertical sidebar, while local tabs automatically group into collapsible project folders (with `git worktree` roots merged under their primary repo and a `+` button to open a tab in that folder).
 - **SSH & `tmux` Grouping:** Open plain `SSH` shells or persistent `tmux` sessions from `Профили / SSH` (which live-reloads `~/.ssh/config` and `Include` files automatically) and reconnect dropped sessions with `Ctrl+Shift+R`. Running an interactive `ssh` command inside a local tab automatically moves that tab into the `SSH` sidebar group until `ssh` exits. Split `tmux` panes support pane-bounded mouse selection without bleeding across pane borders.
 - **Live Port Radar & 1-Click Managed SSH Port Forwarding (`Ports ▾`):** Discovers local listening TCP ports from `/proc/net/tcp{,6}` scoped to each tab's process tree alongside remote listening ports on active `SSH` tabs. Use the `Ports ▾` popover (or Command Palette) to start or stop collision-free `ssh -N -L` tunnels in one click, or `Ctrl+Click` a remote `localhost:<port>` link to forward and open it automatically, with clean tunnel teardown when the tab or window closes.
 
@@ -104,7 +104,7 @@ Prebuilt `.deb`, `.rpm`, and portable Linux `.tar.gz` archives are attached to [
 Tested on Ubuntu 24.04 and 26.04 (`amd64`):
 
 ```sh
-sudo apt install ./akhterm_2.0.0-1_amd64.deb
+sudo apt install ./akhterm_2.1.0-1_amd64.deb
 ```
 
 Launch **AkhTerm** from your application menu or run `akhterm` (`akhterm --version` prints version and build metadata). Remove with `sudo apt remove akhterm` (your configuration and saved state in `~` are preserved). See [.github/workflows/build-deb.yml](.github/workflows/build-deb.yml) and [.github/workflows/release.yml](.github/workflows/release.yml).
@@ -114,14 +114,14 @@ Launch **AkhTerm** from your application menu or run `akhterm` (`akhterm --versi
 Tested on Fedora 41 and 42 (`x86_64`), including KDE Breeze GTK 3 and icon packages:
 
 ```sh
-sudo dnf install ./akhterm-2.0.0-1.x86_64.rpm
+sudo dnf install ./akhterm-2.1.0-1.x86_64.rpm
 ```
 
 Launch **AkhTerm** from your application menu or run `akhterm`. Remove with `sudo dnf remove akhterm`. See [.github/workflows/build-rpm.yml](.github/workflows/build-rpm.yml).
 
 ### Portable Linux Tarball (`.tar.gz`)
 
-Extract `akhterm_2.0.0_linux_x86_64.tar.gz` to a user-writable directory (such as `~/.local/bin`) to run `akhterm` without root privileges and receive one-click atomic in-app self-updates.
+Extract `akhterm_2.1.0_linux_x86_64.tar.gz` to a user-writable directory (such as `~/.local/bin`) to run `akhterm` without root privileges and receive one-click atomic in-app self-updates.
 
 AkhTerm runs natively under **Wayland** and **X11** on **GNOME** and **KDE Plasma** (`StartupWMClass=AkhTerm` in `org.akhterm.AkhTerm.desktop`).
 
