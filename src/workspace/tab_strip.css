@@ -2,19 +2,19 @@
     background-image: none;
     background-color: @canvas;
     border-bottom: 1px solid @border;
-    padding: 5px 12px;
+    padding: 4px 10px;
 }
 
 .terminal-tab {
     background-image: none;
     border: 1px solid transparent;
     border-radius: 6px;
-    padding: 2px;
+    padding: 1px 2px;
 }
 
 .terminal-tab.tab-active {
     background-color: @surface;
-    border-color: @border;
+    border-color: @border_strong;
 }
 
 .terminal-tab .tab-icon {
@@ -50,7 +50,8 @@ button.tab-close {
     border-radius: 5px;
     box-shadow: none;
     color: @muted;
-    min-height: 28px;
+    font-size: 13px;
+    min-height: 26px;
     padding: 0 8px;
 }
 

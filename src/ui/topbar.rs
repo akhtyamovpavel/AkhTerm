@@ -206,9 +206,17 @@ fn pack_left_controls(topbar: *mut GtkWidget, initial_theme: ThemeMode) -> [*mut
     [theme_btn, split_horiz_btn, split_vert_btn, reconnect_btn, zoom_btn]
 }
 
+fn add_topbar_sep(topbar: *mut GtkWidget) {
+    unsafe {
+        let sep = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        add_class(sep, "topbar-sep");
+        gtk_box_pack_end(topbar, sep, 0, 0, 0);
+    }
+}
+
 fn create_topbar_shell(root_vbox: *mut GtkWidget) -> (*mut GtkWidget, tab_strip::TabStrip, *mut GtkWidget) {
     unsafe {
-        let topbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
+        let topbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
         add_class(topbar, "topbar");
         gtk_box_pack_start(root_vbox, topbar, 0, 1, 0);
         let tab_strip = tab_strip::TabStrip::new(root_vbox, session_ops::new_tab_cb());
@@ -249,6 +257,7 @@ pub(crate) fn build_topbar_widgets(
     let (topbar, tab_strip, box_btn) = create_topbar_shell(root_vbox);
     let [theme_btn, split_horiz_btn, split_vert_btn, reconnect_btn, zoom_btn] =
         pack_left_controls(topbar, initial_theme);
+    add_topbar_sep(topbar);
     let ([settings_btn, handoff_btn, agents_btn, prefs_btn, swarm_btn, git_btn, mi_btn], tokens_menu, ports_menu, remote_menu) =
         pack_right_menus(topbar);
     let (mi_pop, mi_pop_label, mi_refactor_btn) = build_mi_popover(mi_btn);
@@ -822,6 +831,7 @@ fn apply_toolbar_sensitivity(btns: [*mut GtkWidget; 3], flags: (bool, bool)) {
     let [reconnect_btn, split_vert_btn, split_horiz_btn] = btns;
     unsafe {
         gtk_widget_set_sensitive(reconnect_btn, i32::from(flags.0));
+        gtk_widget_set_visible(reconnect_btn, i32::from(flags.0));
         gtk_widget_set_sensitive(split_vert_btn, i32::from(flags.1));
         gtk_widget_set_sensitive(split_horiz_btn, i32::from(flags.1));
     }

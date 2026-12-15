@@ -3,70 +3,184 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#09090b">
+<meta name="theme-color" content="#0a0a0c">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="manifest" href="/manifest.webmanifest">
 <title>AkhTerm Remote</title>
 <style>
-:root{--bg:#09090b;--card:#18181b;--border:#27272a;--fg:#f4f4f5;--muted:#a1a1aa;--amber:#f59e0b;--blue:#3b82f6;--green:#22c55e;--red:#ef4444;--ctl:#27272a}
-@media(prefers-color-scheme:light){:root{--bg:#fafafa;--card:#ffffff;--border:#e4e4e7;--fg:#09090b;--muted:#71717a;--ctl:#f4f4f5}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif}
-header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:var(--card);border-bottom:1px solid var(--border)}
-h1{margin:0;font-size:15px;font-weight:600}.pill{font-size:12px;padding:3px 8px;border-radius:99px;background:var(--ctl);color:var(--muted)}.ok{color:var(--green)}.warn{color:var(--amber)}.err{color:var(--red)}
-main{padding:12px;max-width:760px;margin:0 auto}
-.card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:10px}
-.card.waiting{border-color:var(--amber)}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.title{font-weight:600}.meta{font-size:12px;color:var(--muted)}
-pre{margin:8px 0 0;padding:10px;border-radius:8px;background:var(--bg);border:1px solid var(--border);font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;max-height:46vh;overflow:auto}
-button{appearance:none;border:1px solid var(--border);background:var(--ctl);color:var(--fg);border-radius:8px;padding:8px 12px;font-size:13px;font-weight:500;cursor:pointer}
-button.primary{background:var(--green);border-color:var(--green);color:#052e16}
-button.amber{background:var(--amber);border-color:var(--amber);color:#271500}
-button.danger{border-color:var(--red);color:var(--red)}
-input,textarea{width:100%;padding:10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--fg);font:14px inherit}
-.keys{display:flex;gap:6px;overflow-x:auto;padding:6px 0}.keys button{padding:6px 10px;font-family:ui-monospace,monospace;font-size:12px}
-.sec{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:14px 2px 6px}
-.hide{display:none}
+:root{
+  --bg:#0a0a0c;--surface:#121215;--elev:#1b1b20;--term:#0d0d10;--input:#141418;
+  --border:#222228;--border-strong:#4a4a55;
+  --fg:#f5f5f7;--fg2:#a1a1aa;--muted:#7e7e88;--term-fg:#e4e4ea;
+  --amber:#e5a00d;--amber-ink:#0a0a0c;
+  --blue:#60a5fa;--green:#34d399;--red:#f87171;--accent:#a78bfa;
+  --t-fast:150ms cubic-bezier(0.22,1,0.36,1);
+}
+@media(prefers-color-scheme:light){
+  :root{
+    --bg:#f7f7f8;--surface:#ffffff;--elev:#efeff2;--term:#111114;--input:#f3f3f6;
+    --border:#e4e4e9;--border-strong:#a1a1ae;
+    --fg:#0c0c0e;--fg2:#4e4e57;--muted:#6b6b76;--term-fg:#ececf0;
+    --amber:#b45309;--amber-ink:#ffffff;
+    --blue:#1d4ed8;--green:#15803d;--red:#b91c1c;--accent:#6d28d9;
+  }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font:400 14px/1.45 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+body{display:flex;flex-direction:column;min-height:100dvh}
+header{position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid var(--border)}
+.hdr-inner{max-width:780px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.hdr-left{display:flex;align-items:center;gap:10px;min-width:0}
+.hdr-title-wrap{min-width:0}
+h1{margin:0;font-size:17px;font-weight:600;letter-spacing:-0.02em;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conn-inline{display:flex;align-items:center;gap:6px;margin-top:2px;font-size:13px;color:var(--fg2)}
+.dot{width:7px;height:7px;border-radius:99px;background:var(--muted);flex:0 0 auto}
+.dot.ok{background:var(--green)}.dot.warn{background:var(--amber)}.dot.work{background:var(--blue)}.dot.err{background:var(--red)}
+.hdr-right{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.host-select{appearance:none;-webkit-appearance:none;background:var(--surface);color:var(--fg2);border:1px solid var(--border);border-radius:8px;padding:6px 26px 6px 10px;font:500 13px/1.2 inherit;max-width:156px;cursor:pointer;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 14px) 52%,calc(100% - 9px) 52%;background-size:5px 5px;background-repeat:no-repeat;transition:border-color var(--t-fast),color var(--t-fast)}
+.host-select:hover,.host-select:focus{border-color:var(--border-strong);color:var(--fg);outline:none}
+main{flex:1 1 auto;width:100%;max-width:780px;margin:0 auto;padding:16px}
+.row{display:flex;align-items:center;gap:8px;min-width:0}
+.row-between{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.sec-head{display:flex;align-items:center;justify-content:space-between;padding:0 4px;margin:18px 0 8px}
+.sec-head:first-child{margin-top:4px}
+.sec-title{font-size:13px;font-weight:600;color:var(--fg2)}
+.sec-title.waiting{color:var(--amber)}.sec-title.error{color:var(--red)}
+.sec-count{font-size:13px;color:var(--muted)}
+.group{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.pane-row{position:relative;padding:14px 16px;cursor:pointer;transition:background-color var(--t-fast)}
+.pane-row+.pane-row{border-top:1px solid var(--border)}
+.pane-row:hover{background:var(--elev)}
+.pane-row.waiting::before,.pane-row.error::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px}
+.pane-row.waiting::before{background:var(--amber)}
+.pane-row.error::before{background:var(--red)}
+.pane-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
+.pane-state-line{display:flex;align-items:center;gap:6px;min-width:0}
+.agent-name{font-weight:600;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.state-word{font-weight:500;white-space:nowrap}
+.state-word.waiting{color:var(--amber)}.state-word.working{color:var(--blue)}.state-word.done{color:var(--green)}.state-word.error{color:var(--red)}.state-word.idle{color:var(--muted)}
+.pane-title{margin-top:4px;font-size:16px;font-weight:600;letter-spacing:-0.015em;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta{margin-top:4px;font-size:13px;color:var(--fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.muted{color:var(--muted)}
+.elapsed{font-size:13px;color:var(--muted);white-space:nowrap}
+.preview{margin:10px 0 0;padding:10px 12px;border-radius:8px;background:var(--term);color:var(--term-fg);font:400 12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;max-height:132px;overflow:hidden}
+.tail-box{margin:12px 0 0;padding:12px 14px;border-radius:10px;background:var(--term);color:var(--term-fg);border:1px solid var(--border);font:400 12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;max-height:52vh;overflow:auto}
+.approval-snippet{margin-top:8px;font-size:13px;font-weight:500;color:var(--amber)}
+.composer{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:16px}
+.composer-row{display:flex;gap:8px;align-items:center}
+.composer-actions{display:flex;gap:8px;flex:0 0 auto}
+@media(max-width:520px){
+  .composer-row{flex-direction:column;align-items:stretch}
+  .composer-actions{display:grid;grid-template-columns:1fr 1fr}
+  .hdr-inner{padding:10px 14px}
+  main{padding:14px}
+}
+input,textarea{width:100%;padding:9px 12px;border-radius:9px;border:1px solid var(--border);background:var(--input);color:var(--fg);font:400 14px/1.35 inherit;transition:border-color var(--t-fast)}
+input::placeholder{color:var(--muted)}
+input:focus,textarea:focus{outline:none;border-color:var(--border-strong)}
+button{appearance:none;border:1px solid var(--border);background:var(--elev);color:var(--fg);border-radius:9px;padding:8px 14px;font:500 13px/1.25 inherit;cursor:pointer;white-space:nowrap;transition:background-color var(--t-fast),border-color var(--t-fast),color var(--t-fast),transform var(--t-fast)}
+button:active{transform:scale(0.97)}
+button:hover{border-color:var(--border-strong)}
+button.primary{background:var(--fg);border-color:var(--fg);color:var(--bg);font-weight:600}
+button.primary:hover{opacity:0.92}
+button.amber{background:var(--amber);border-color:var(--amber);color:var(--amber-ink);font-weight:600}
+button.ghost{background:transparent;border-color:var(--border);color:var(--fg2)}
+button.ghost:hover{color:var(--fg);background:var(--elev)}
+button.danger{background:transparent;border-color:color-mix(in srgb,var(--red) 45%,transparent);color:var(--red)}
+button.icon-btn{width:34px;height:34px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:99px;background:transparent;border-color:transparent;color:var(--fg2);font-size:16px}
+button.icon-btn:hover{background:var(--elev);color:var(--fg)}
+.keys{display:flex;gap:6px;overflow-x:auto;padding:10px 0 8px}
+.keys button{padding:7px 11px;font:500 12.5px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace}
+.sheet{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px}
+.empty{padding:40px 16px;text-align:center;color:var(--fg2)}
+.empty-title{font-size:16px;font-weight:600;color:var(--fg);margin-bottom:6px}
+.hide{display:none!important}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <header>
-  <div class="row"><button id="backBtn" class="hide" onclick="closePane()">&larr;</button><h1 id="hdrTitle">AkhTerm Remote</h1></div>
-  <div class="row"><span id="connPill" class="pill">Offline</span><button id="unpairBtn" class="hide" onclick="unpair()">Exit</button></div>
+  <div class="hdr-inner">
+    <div class="hdr-left">
+      <button id="backBtn" class="icon-btn hide" aria-label="Back" onclick="closePane()">&larr;</button>
+      <div class="hdr-title-wrap">
+        <h1 id="hdrTitle">AkhTerm Remote</h1>
+        <div class="conn-inline"><span id="connDot" class="dot"></span><span id="connLabel">Offline</span></div>
+      </div>
+    </div>
+    <div class="hdr-right">
+      <select id="hostSwitcher" class="host-select" aria-label="Switch host"></select>
+      <button id="unpairBtn" class="ghost hide" onclick="unpair()">Exit</button>
+    </div>
+  </div>
 </header>
 <main>
-  <section id="pairView" class="card hide">
-    <div class="title" style="margin-bottom:6px">Pair with AkhTerm</div>
-    <div class="meta" style="margin-bottom:10px">Scan the QR code in AkhTerm or paste the 1-time pairing code below.</div>
+  <section id="pairView" class="sheet hide">
+    <div class="pane-title" style="margin-bottom:6px">Pair with AkhTerm</div>
+    <div class="meta" style="white-space:normal;margin-bottom:14px">Scan the QR code in AkhTerm Desktop or paste the one-time pairing code below.</div>
     <input id="codeInput" placeholder="Pairing code" autocomplete="off">
-    <div class="row" style="margin-top:10px"><button class="primary" onclick="doPair()">Connect</button><span id="pairMsg" class="meta"></span></div>
+    <div class="row" style="margin-top:12px">
+      <button class="primary" onclick="doPair()">Connect</button>
+      <span id="pairMsg" class="meta" style="margin:0"></span>
+    </div>
   </section>
+
   <section id="inboxView" class="hide"></section>
+
   <section id="paneView" class="hide">
-    <div class="card">
-      <div class="row" style="justify-content:space-between"><span id="paneTitle" class="title"></span><span id="paneState" class="pill"></span></div>
-      <div id="paneMeta" class="meta" style="margin-top:4px"></div>
-      <div id="approvalBar" class="row hide" style="margin-top:10px">
-        <button class="primary" onclick="approve('yes')">Yes</button>
-        <button class="amber" onclick="approve('yes_save')">Yes &amp; save</button>
+    <div class="sheet">
+      <div class="row-between">
+        <div style="min-width:0">
+          <div id="paneTitle" class="pane-title" style="margin-top:0"></div>
+          <div id="paneMeta" class="meta"></div>
+        </div>
+        <div class="row" style="flex:0 0 auto">
+          <button id="paneDiffBtn" class="ghost" onclick="loadPaneDiff()">Diff</button>
+          <button id="paneUndoCpBtn" class="ghost" onclick="undoPaneCp()">Undo CP</button>
+        </div>
+      </div>
+      <div id="paneCpMsg" class="meta" style="margin-top:6px"></div>
+      <pre id="paneDiffPre" class="tail-box hide" style="max-height:200px"></pre>
+      <div id="approvalBar" class="row hide" style="margin-top:12px;flex-wrap:wrap">
+        <button class="amber" onclick="approve('yes')">Approve</button>
+        <button class="ghost" onclick="approve('yes_save')">Yes &amp; save</button>
         <button class="danger" onclick="approve('no')">No</button>
       </div>
-      <pre id="paneTail"></pre>
+      <pre id="paneTail" class="tail-box"></pre>
       <div class="keys">
-        <button onclick="sendKey('enter')">Enter</button><button onclick="sendKey('esc')">Esc</button>
-        <button onclick="sendKey('up')">↑</button><button onclick="sendKey('down')">↓</button>
-        <button onclick="sendKey('tab')">Tab</button><button class="danger" onclick="sendKey('ctrl_c')">Ctrl+C</button>
-        <button onclick="sendKey('1')">1</button><button onclick="sendKey('2')">2</button><button onclick="sendKey('3')">3</button>
+        <button onclick="sendKey('enter')">Enter</button>
+        <button onclick="sendKey('esc')">Esc</button>
+        <button onclick="sendKey('up')">↑</button>
+        <button onclick="sendKey('down')">↓</button>
+        <button onclick="sendKey('tab')">Tab</button>
+        <button class="danger" onclick="sendKey('ctrl_c')">Ctrl+C</button>
+        <button onclick="sendKey('1')">1</button>
+        <button onclick="sendKey('2')">2</button>
+        <button onclick="sendKey('3')">3</button>
       </div>
-      <div class="row" style="margin-top:8px">
-        <input id="promptInput" placeholder="Send prompt to pane..." onkeydown="if(event.key==='Enter'){sendPrompt()}">
+      <div class="row" style="margin-top:4px">
+        <input id="promptInput" placeholder="Send prompt or reply..." onkeydown="if(event.key==='Enter'){sendPrompt()}">
+        <button id="voiceBtn" class="ghost hide" type="button">Mic</button>
         <button class="primary" onclick="sendPrompt()">Send</button>
       </div>
     </div>
   </section>
 </main>
 <script>
-let es=null,statusData=null,activePaneId=null;
+let es=null,statusData=null,activePaneId=null,lastEventId=0;
+const hostsKey='akhterm_hosts_v2';
 const $=id=>document.getElementById(id);
+function esc(s){return String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function fmtElapsed(sec){
+  if(sec==null||sec<0)return '';
+  if(sec<60)return sec+'s';
+  if(sec<3600)return Math.floor(sec/60)+'m '+String(sec%60).padStart(2,'0')+'s';
+  return Math.floor(sec/3600)+'h '+String(Math.floor((sec%3600)/60)).padStart(2,'0')+'m';
+}
+function setConn(text,cls){
+  $('connLabel').textContent=text;
+  $('connDot').className='dot'+(cls?' '+cls:'');
+}
 async function api(path,body){
   const opt=body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{};
   const r=await fetch(path,opt);
@@ -76,7 +190,8 @@ async function api(path,body){
 function showPair(msg){
   if(es){es.close();es=null;}
   $('pairView').classList.remove('hide');$('inboxView').classList.add('hide');$('paneView').classList.add('hide');
-  $('unpairBtn').classList.add('hide');$('backBtn').classList.add('hide');$('connPill').textContent='Unpaired';
+  $('unpairBtn').classList.add('hide');$('backBtn').classList.add('hide');
+  setConn('Unpaired','');
   if(msg)$('pairMsg').textContent=msg;
 }
 async function doPair(codeOpt){
@@ -84,89 +199,78 @@ async function doPair(codeOpt){
   $('pairMsg').textContent='Pairing...';
   try{
     await api('/api/v1/pair',{code,device_name:navigator.platform||'Browser',platform:'web'});
-    history.replaceState({},'', '/');
+    history.replaceState({},'','/');
     startStream();
   }catch(e){$('pairMsg').textContent='Pair failed: '+e.message;}
 }
-function startStream(){
-  if(es)es.close();
-  $('pairView').classList.add('hide');$('unpairBtn').classList.remove('hide');
-  if(activePaneId){$('paneView').classList.remove('hide');$('inboxView').classList.add('hide');$('backBtn').classList.remove('hide');}
-  else{$('inboxView').classList.remove('hide');$('paneView').classList.add('hide');$('backBtn').classList.add('hide');}
-  const url=activePaneId?('/api/v1/events?pane_id='+encodeURIComponent(activePaneId)):'/api/v1/events';
-  es=new EventSource(url);
-  es.onopen=()=>{$('connPill').textContent='Live';$('connPill').className='pill ok';};
-  es.onerror=()=>{$('connPill').textContent='Reconnecting...';$('connPill').className='pill warn';};
-  es.addEventListener('snapshot',e=>{statusData=JSON.parse(e.data);renderInbox();renderPaneHeader();});
-  es.addEventListener('pane_tail',e=>{const t=JSON.parse(e.data);if(t.pane_id===activePaneId)renderTail(t);});
-}
-function renderInbox(){
-  if(!statusData)return;
-  $('hdrTitle').textContent=statusData.host_name||'AkhTerm Remote';
-  const order=['waiting','error','working','done','idle'];
-  const labels={waiting:'Needs Approval',error:'Error',working:'Working',done:'Done',idle:'Idle'};
-  let html='';
-  for(const st of order){
-    const list=(statusData.panes||[]).filter(p=>p.state===st);
-    if(!list.length)continue;
-    html+='<div class="sec">'+labels[st]+' ('+list.length+')</div>';
-    for(const p of list){
-      const meta=[p.repo_name,p.branch_badge,p.context_badge].filter(Boolean).join(' · ');
-      const prev=(p.preview_lines||[]).join('\n').replace(/</g,'&lt;');
-      html+='<div class="card '+(st==='waiting'?'waiting':'')+'" onclick="openPane(\''+p.pane_id+'\')">'
-        +'<div class="row" style="justify-content:space-between"><span class="title">'+esc(p.agent||p.tab_title)+'</span>'
-        +'<span class="pill '+(st==='waiting'?'warn':st==='done'?'ok':'')+'">'+esc(st)+'</span></div>'
-        +'<div class="meta">'+esc(meta)+'</div>'
-        +(prev?'<pre style="max-height:84px">'+prev+'</pre>':'')
-        +(st==='waiting'?'<div class="row" style="margin-top:8px" onclick="event.stopPropagation()">'
-          +'<button class="primary" onclick="approveId(\''+p.pane_id+'\',\'yes\')">Yes</button>'
-          +'<button class="danger" onclick="approveId(\''+p.pane_id+'\',\'no\')">No</button></div>':'')
-        +'</div>';
-    }
-  }
-  const controlsBar='<div class="card">'
-    +'<div class="row" style="gap:6px;flex-wrap:wrap">'
-    +'<input id="bcastInput" placeholder="Broadcast or Dispatch prompt..." style="flex:1;min-width:160px">'
-    +'<button onclick="sendBroadcast()">Broadcast</button>'
-    +'<button class="primary" onclick="sendDispatch()">Dispatch</button>'
-    +'</div><div id="v2ActionMsg" class="meta" style="margin-top:6px"></div></div>';
-  $('inboxView').innerHTML=controlsBar+(html||'<div class="card meta">No active panes</div>');
-}
-let lastEventId=0,hostsKey='akhterm_hosts_v2';
 function loadHosts(){try{return JSON.parse(localStorage.getItem(hostsKey)||'[]');}catch(_){return [];}}
 function saveHostProfile(h){
   const list=loadHosts().filter(x=>x.baseUrl!==h.baseUrl);
   list.unshift(h);localStorage.setItem(hostsKey,JSON.stringify(list.slice(0,8)));renderHostSwitcher();
 }
 function renderHostSwitcher(){
-  let sel=$('hostSwitcher');const hdr=document.querySelector('header');if(!hdr)return;
-  if(!sel){
-    sel=document.createElement('select');sel.id='hostSwitcher';
-    sel.style.cssText='max-width:170px;margin-left:8px';
-    sel.onchange=()=>{const v=sel.value;if(v&&v!==location.origin)location.href=v;};
-    hdr.appendChild(sel);
-  }
+  const sel=$('hostSwitcher');if(!sel)return;
   const hosts=loadHosts();
+  sel.onchange=()=>{const v=sel.value;if(v&&v!==location.origin)location.href=v;};
   sel.innerHTML='<option value="'+esc(location.origin)+'">'+esc(location.host||'Local')+'</option>'
     +hosts.filter(h=>h.baseUrl!==location.origin).map(h=>'<option value="'+esc(h.baseUrl)+'">'+esc(h.hostName||h.baseUrl)+'</option>').join('');
 }
-function ensurePaneV2Controls(){
-  if($('paneDiffBtn'))return;
-  const bar=$('approvalBar')?.parentNode;if(!bar)return;
-  const v2=document.createElement('div');v2.className='row';v2.style.cssText='margin-top:8px;gap:6px';
-  v2.innerHTML='<button id="paneDiffBtn" onclick="loadPaneDiff()">Diff</button>'
-    +'<button id="paneUndoCpBtn" onclick="undoPaneCp()">Undo CP</button>'
-    +'<span id="paneCpMsg" class="meta"></span>';
-  bar.appendChild(v2);
-  const pre=document.createElement('pre');pre.id='paneDiffPre';pre.className='hide';
-  pre.style.cssText='max-height:180px;overflow:auto;margin-top:8px;padding:8px;border:1px solid #3f3f46;border-radius:8px;font-size:12px';
-  bar.appendChild(pre);
-  const inp=$('promptInput'),sr=window.SpeechRecognition||window.webkitSpeechRecognition;
-  if(inp&&inp.parentNode&&sr){
-    const mic=document.createElement('button');mic.id='voiceBtn';mic.type='button';mic.textContent='Mic';
-    mic.onclick=()=>{const r=new sr();r.onresult=e=>{const t=e.results?.[0]?.[0]?.transcript||'';if(t)inp.value=(inp.value?inp.value+' ':'')+t;};r.start();};
-    inp.parentNode.insertBefore(mic,inp.nextSibling);
+function startStream(){
+  if(es)es.close();
+  $('pairView').classList.add('hide');$('unpairBtn').classList.remove('hide');
+  if(activePaneId){$('paneView').classList.remove('hide');$('inboxView').classList.add('hide');$('backBtn').classList.remove('hide');}
+  else{$('inboxView').classList.remove('hide');$('paneView').classList.add('hide');$('backBtn').classList.add('hide');}
+  const qs=[];
+  if(activePaneId)qs.push('pane_id='+encodeURIComponent(activePaneId));
+  if(lastEventId>0)qs.push('last_event_id='+encodeURIComponent(String(lastEventId)));
+  es=new EventSource('/api/v2/events'+(qs.length?'?'+qs.join('&'):''));
+  es.onopen=()=>setConn('Connected','ok');
+  es.onerror=()=>setConn('Reconnecting...','warn');
+  const track=e=>{if(e.lastEventId){const n=Number(e.lastEventId);if(Number.isFinite(n)&&n>0)lastEventId=n;}};
+  es.addEventListener('snapshot',e=>{track(e);setConn('Connected','ok');statusData=JSON.parse(e.data);renderInbox();renderPaneHeader();});
+  es.addEventListener('pane_tail',e=>{track(e);const t=JSON.parse(e.data);if(t.pane_id===activePaneId)renderTail(t);});
+  es.addEventListener('alert',e=>{track(e);const a=JSON.parse(e.data);if(a.should_notify&&typeof Notification!=='undefined'&&Notification.permission==='granted')new Notification(a.title,{body:a.body});});
+}
+function renderInbox(){
+  if(!statusData)return;
+  $('hdrTitle').textContent=statusData.host_name||'AkhTerm Remote';
+  const order=['waiting','error','working','done','idle'];
+  const labels={waiting:'Needs approval',error:'Errors',working:'Working',done:'Done',idle:'Idle'};
+  const stateWords={waiting:'Waiting',error:'Error',working:'Working',done:'Done',idle:'Idle'};
+  const dotCls={waiting:'warn',error:'err',working:'work',done:'ok',idle:''};
+  let html='';
+  for(const st of order){
+    const list=(statusData.panes||[]).filter(p=>p.state===st);
+    if(!list.length)continue;
+    html+='<div class="sec-head"><span class="sec-title '+st+'">'+labels[st]+'</span><span class="sec-count">'+list.length+'</span></div><div class="group">';
+    for(const p of list){
+      const parts=[p.repo_name,p.branch_badge,p.is_worktree?'worktree':'',p.ssh_host?('ssh:'+p.ssh_host):'',p.context_badge].filter(Boolean);
+      const prev=(p.preview_lines||[]).slice(-3).map(esc).join('\n');
+      const el=fmtElapsed(p.elapsed_secs);
+      html+='<div class="pane-row '+st+'" onclick="openPane(\''+esc(p.pane_id)+'\')">'
+        +'<div class="pane-top"><div class="pane-state-line"><span class="dot '+dotCls[st]+'"></span>'
+        +'<span class="agent-name">'+esc(p.agent||'shell')+'</span><span class="muted">·</span>'
+        +'<span class="state-word '+st+'">'+stateWords[st]+'</span></div>'
+        +(el?'<span class="elapsed">'+esc(el)+'</span>':'')+'</div>'
+        +'<div class="pane-title">'+esc(p.tab_title||('Pane #'+p.pane_id))+'</div>'
+        +(parts.length?'<div class="meta">'+esc(parts.join('  ·  '))+'</div>':'')
+        +(prev?'<pre class="preview">'+prev+'</pre>':'')
+        +(st==='waiting'?(p.approval_snippet?'<div class="approval-snippet">'+esc(p.approval_snippet)+'</div>':'')
+          +'<div class="row" style="margin-top:10px" onclick="event.stopPropagation()">'
+          +'<button class="amber" style="flex:1" onclick="approveId(\''+esc(p.pane_id)+'\',\'yes\')">Approve</button>'
+          +'<button class="ghost" onclick="approveId(\''+esc(p.pane_id)+'\',\'no\')">No</button></div>':'')
+        +'</div>';
+    }
+    html+='</div>';
   }
+  const bar='<div class="composer"><div class="composer-row">'
+    +'<input id="bcastInput" placeholder="Broadcast or dispatch prompt...">'
+    +'<div class="composer-actions">'
+    +'<button class="ghost" onclick="sendBroadcast()">Broadcast</button>'
+    +'<button class="primary" onclick="sendDispatch()">Dispatch</button>'
+    +'</div></div><div id="v2ActionMsg" class="meta" style="margin-top:6px"></div></div>';
+  const empty='<div class="empty"><div class="empty-title">No open panes</div><div>Open a terminal tab or start an agent in AkhTerm Desktop.</div></div>';
+  $('inboxView').innerHTML=bar+(html||empty);
 }
 async function sendBroadcast(){
   const inp=$('bcastInput'),prompt=inp?.value?.trim();if(!prompt)return;
@@ -189,19 +293,17 @@ async function undoPaneCp(){
   try{const r=await api('/api/v2/panes/'+encodeURIComponent(activePaneId)+'/checkpoints/undo',{});$('paneCpMsg').textContent='Restored '+r.short_sha;}
   catch(e){$('paneCpMsg').textContent=String(e.message||e);}
 }
-function esc(s){return String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 async function openPane(id){
   activePaneId=id;startStream();renderPaneHeader();
-  if($('paneDiffPre'))$('paneDiffPre').classList.add('hide');
+  $('paneDiffPre').classList.add('hide');$('paneCpMsg').textContent='';
   try{const t=await api('/api/v1/panes/'+encodeURIComponent(id)+'/tail?lines=120');renderTail(t);}catch(_){}
 }
 function closePane(){activePaneId=null;startStream();}
 function renderPaneHeader(){
   if(!activePaneId||!statusData)return;
   const p=(statusData.panes||[]).find(x=>x.pane_id===activePaneId);if(!p)return;
-  $('paneTitle').textContent=(p.agent||p.tab_title)+' · #'+p.pane_id;
-  $('paneState').textContent=p.state;
-  $('paneMeta').textContent=[p.repo_name,p.branch_badge,p.context_badge].filter(Boolean).join(' · ');
+  $('paneTitle').textContent=p.tab_title||('Pane #'+p.pane_id);
+  $('paneMeta').textContent=[p.agent,p.state,p.repo_name,p.branch_badge,p.context_badge].filter(Boolean).join('  ·  ');
   $('approvalBar').classList.toggle('hide',p.state!=='waiting');
 }
 function renderTail(t){
@@ -225,25 +327,18 @@ function unpair(){
   }catch(_){}
 }
 (async function boot(){
-  renderHostSwitcher();ensurePaneV2Controls();
-  const origStart=startStream;
-  startStream=function(){
-    if(es)es.close();
-    const qs=[];if(activePaneId)qs.push('pane_id='+encodeURIComponent(activePaneId));
-    if(lastEventId>0)qs.push('last_event_id='+encodeURIComponent(String(lastEventId)));
-    const url='/api/v2/events'+(qs.length?'?'+qs.join('&'):'');
-    if(activePaneId){$('paneView').classList.remove('hide');$('inboxView').classList.add('hide');$('backBtn').classList.remove('hide');}
-    else{$('inboxView').classList.remove('hide');$('paneView').classList.add('hide');$('backBtn').classList.add('hide');}
-    es=new EventSource(url);
-    const track=e=>{if(e.lastEventId){const n=Number(e.lastEventId);if(Number.isFinite(n)&&n>0)lastEventId=n;}};
-    es.addEventListener('snapshot',e=>{track(e);statusData=JSON.parse(e.data);renderInbox();renderPaneHeader();});
-    es.addEventListener('pane_tail',e=>{track(e);renderTail(JSON.parse(e.data));});
-    es.addEventListener('alert',e=>{track(e);const a=JSON.parse(e.data);if(a.should_notify&&Notification.permission==='granted')new Notification(a.title,{body:a.body});});
-  };
+  renderHostSwitcher();
+  const sr=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(sr){
+    const mic=$('voiceBtn'),inp=$('promptInput');
+    mic.classList.remove('hide');
+    mic.onclick=()=>{const r=new sr();r.onresult=e=>{const t=e.results?.[0]?.[0]?.transcript||'';if(t)inp.value=(inp.value?inp.value+' ':'')+t;};r.start();};
+  }
   const pair=new URLSearchParams(location.search).get('pair');
   if(pair){$('pairView').classList.remove('hide');$('codeInput').value=pair;await doPair(pair);return;}
   try{
     statusData=await api('/api/v2/status');
+    setConn('Connected','ok');
     saveHostProfile({baseUrl:location.origin,hostName:statusData.host_name||location.host});
     startStream();renderInbox();
   }catch(_){showPair();}

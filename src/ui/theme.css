@@ -5,13 +5,13 @@
 @define-color control_bg #121216;
 @define-color input_bg #121217;
 @define-color palette_entry_focus #1c1c21;
-@define-color hover #202024;
-@define-color selected #27272a;
-@define-color border #27272a;
-@define-color border_strong #3f3f46;
+@define-color hover #1f1f24;
+@define-color selected #26262c;
+@define-color border #232329;
+@define-color border_strong #3a3a44;
 @define-color selected_border #52525b;
-@define-color drag_bg #2e2e36;
-@define-color drag_border #8b5cf6;
+@define-color drag_bg #26262e;
+@define-color drag_border #a1a1aa;
 @define-color text #fafafa;
 @define-color text_strong #ffffff;
 @define-color text_secondary #e4e4e7;
@@ -19,7 +19,7 @@
 @define-color muted #a1a1aa;
 @define-color disabled_text #71717a;
 @define-color focus #a1a1aa;
-@define-color caret #8b5cf6;
+@define-color caret #e4e4e7;
 @define-color scroll_thumb #3f3f46;
 @define-color scroll_thumb_hover #71717a;
 @define-color ready #86d9b5;
@@ -61,11 +61,11 @@
 @define-color danger #fda4af;
 @define-color danger_bg rgba(244, 63, 94, 0.18);
 @define-color danger_border rgba(244, 63, 94, 0.45);
-@define-color update_card_bg #18181b;
-@define-color update_accent #3b66f5;
-@define-color update_accent_hover #4f77ff;
-@define-color update_accent_fg #ffffff;
-@define-color update_link #60a5fa;
+@define-color update_card_bg #151519;
+@define-color update_accent #f4f4f5;
+@define-color update_accent_hover #e4e4e7;
+@define-color update_accent_fg #09090b;
+@define-color update_link #d4d4d8;
 @define-color update_shadow rgba(0, 0, 0, 0.48);
 @define-color sys_mon_bg #141418;
 @define-color sys_mon_fg #d4d4d8;
@@ -125,6 +125,10 @@ tooltip.background {
 window.background.main-bg {
     background-image: none;
     background-color: @canvas;
+}
+
+vte-terminal {
+    padding: 8px 12px;
 }
 
 window.maximized,
@@ -208,12 +212,12 @@ headerbar.window-header:backdrop,
     border-bottom: 1px solid @border;
     box-shadow: none;
     min-height: 28px;
-    padding: 4px 12px;
+    padding: 3px 10px;
 }
 
 headerbar.window-header,
 headerbar.window-header:backdrop {
-    padding: 2px 8px;
+    padding: 3px 10px;
 }
 
 headerbar.window-header .title,
@@ -277,8 +281,10 @@ button:hover {
     background-image: none;
     background-color: transparent;
     border-color: transparent;
-    min-height: 28px;
-    padding: 0 8px;
+    border-radius: 5px;
+    min-height: 26px;
+    padding: 0 6px;
+    font-size: 12.5px;
     font-weight: 500;
 }
 
@@ -290,6 +296,14 @@ button:hover {
 
 .topbar button:disabled {
     color: @disabled_text;
+}
+
+.topbar .topbar-sep {
+    background-image: none;
+    background-color: @border;
+    min-width: 1px;
+    min-height: 14px;
+    margin: 5px 4px;
 }
 
 headerbar.window-header button.titlebutton,
@@ -599,9 +613,9 @@ checkbutton check:hover {
 
 checkbutton check:checked {
     background-image: none;
-    background-color: @selected;
-    border-color: @caret;
-    color: @caret;
+    background-color: @text;
+    border-color: @text;
+    color: @canvas;
     -gtk-icon-source: -gtk-icontheme("object-select-symbolic");
     -gtk-icon-style: symbolic;
     -gtk-icon-shadow: none;
@@ -615,7 +629,7 @@ checkbutton check:disabled {
 }
 
 .topbar button.btn-icon-sq {
-    min-width: 28px;
+    min-width: 24px;
     padding: 0;
 }
 
@@ -884,19 +898,25 @@ menu separator {
 
 .about-version-badge {
     background-image: none;
-    background-color: @gpu_bg;
-    border: 1px solid @badge_agent_border;
-    border-radius: 6px;
-    color: @gpu_fg;
-    font-size: 12px;
-    font-weight: 600;
-    padding: 2px 8px;
+    background-color: @surface;
+    border: 1px solid @border;
+    border-radius: 5px;
+    color: @muted;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 1px 7px;
 }
 
 headerbar.window-header button.about-version-badge {
     min-height: 20px;
     padding: 1px 7px;
     margin-left: 6px;
+}
+
+headerbar.window-header button.about-version-badge:hover {
+    background-color: @hover;
+    border-color: @border_strong;
+    color: @text;
 }
 
 button.settings-preset-btn {
@@ -930,27 +950,27 @@ button.settings-preset-btn:hover {
     border-radius: 99px;
     color: @muted;
     min-height: 22px;
-    min-width: 44px;
+    min-width: 42px;
 }
 
 .settings-dialog switch:checked {
-    background-color: @selected;
-    border-color: @caret;
+    background-color: @text;
+    border-color: @text;
 }
 
 .settings-dialog switch slider {
     background-image: none;
-    background-color: @text_secondary;
+    background-color: @muted;
     border: 1px solid @border;
     border-radius: 99px;
     margin: 2px;
-    min-height: 18px;
-    min-width: 18px;
+    min-height: 16px;
+    min-width: 16px;
 }
 
 .settings-dialog switch:checked slider {
-    background-color: @caret;
-    border-color: @caret;
+    background-color: @canvas;
+    border-color: @canvas;
 }
 
 .settings-dialog spinbutton,
@@ -1563,9 +1583,8 @@ button.ports-restore-btn {
 
 .transfer-badge {
     color: @muted;
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
+    font-size: 12px;
+    font-weight: 600;
 }
 
 .transfer-title {
@@ -1624,9 +1643,8 @@ button.transfer-btn-danger {
 
 .files-header {
     color: @text_strong;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
+    font-size: 12.5px;
+    font-weight: 600;
 }
 
 .files-path-label {
