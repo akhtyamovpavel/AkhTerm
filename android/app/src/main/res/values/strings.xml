@@ -88,6 +88,13 @@
     <string name="pane_voice_input">Voice input</string>
     <string name="pane_voice_prompt">Speak your instruction</string>
     <string name="pane_voice_unavailable">Speech recognition is not available on this device</string>
+    <string name="pane_attach">Attach photo or file</string>
+    <string name="pane_attach_camera">Take photo</string>
+    <string name="pane_attach_gallery">Photo or image</string>
+    <string name="pane_attach_file">Choose file</string>
+    <string name="pane_upload_ok">Uploaded %1$s (%2$s)</string>
+    <string name="pane_camera_unavailable">Camera is not available on this device</string>
+    <string name="pane_camera_permission_denied">Camera permission is required to take a photo</string>
     <string name="pane_empty_tail">Waiting for terminal output…</string>
     <string name="pane_not_found">Pane is no longer open on desktop</string>
 

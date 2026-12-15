@@ -1,8 +1,12 @@
 package org.akhterm.mobile.ui.screens
 
+import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -36,14 +40,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.WrapText
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -97,6 +106,8 @@ import org.akhterm.mobile.ui.components.ZincCompactActionButton
 import org.akhterm.mobile.ui.components.tactileSurface
 import org.akhterm.mobile.ui.theme.LocalAkhTermColors
 import org.akhterm.mobile.ui.theme.TerminalMonoStyle
+import org.akhterm.mobile.ui.upload.AttachmentHelper
+import org.akhterm.mobile.ui.upload.CameraCaptureTarget
 import org.akhterm.mobile.ui.voice.VoicePromptController
 
 private data class KeyBarItem(
@@ -142,12 +153,17 @@ fun PaneDetailScreen(
     var autoScroll by rememberSaveable { mutableStateOf(true) }
     var wrapMode by rememberSaveable { mutableStateOf(true) }
     var overflowExpanded by remember { mutableStateOf(false) }
+    var attachMenuExpanded by remember { mutableStateOf(false) }
+    var isUploading by remember { mutableStateOf(false) }
+    var pendingCapture by remember { mutableStateOf<CameraCaptureTarget?>(null) }
     var promptText by rememberSaveable(paneId) { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
 
     val voicePromptText = stringResource(R.string.pane_voice_prompt)
     val voiceUnavailableText = stringResource(R.string.pane_voice_unavailable)
     val focusSentText = stringResource(R.string.pane_focus_sent)
+    val cameraUnavailableText = stringResource(R.string.pane_camera_unavailable)
+    val cameraDeniedText = stringResource(R.string.pane_camera_permission_denied)
 
     val speechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -167,6 +183,90 @@ fun PaneDetailScreen(
                     paneMissing = true
                 }
             }
+    }
+
+    fun uploadSelectedUri(uri: Uri, fallbackName: String, cleanupFile: java.io.File? = null) {
+        scope.launch {
+            isUploading = true
+            try {
+                val prepared = AttachmentHelper.readUriForUpload(context, uri, fallbackName)
+                    .getOrElse { err ->
+                        snackbarHostState.showSnackbar(err.message ?: "Upload failed")
+                        return@launch
+                    }
+                repository.uploadPaneFile(
+                    paneId = paneId,
+                    fileName = prepared.fileName,
+                    mimeType = prepared.mimeType,
+                    bytes = prepared.bytes,
+                    insert = true,
+                    enter = false,
+                ).onSuccess { res ->
+                    val shownName = res.filename.ifBlank { prepared.fileName }
+                    val sizeLabel = AttachmentHelper.formatByteSize(res.bytes.takeIf { it > 0 } ?: prepared.bytes.size.toLong())
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.pane_upload_ok, shownName, sizeLabel),
+                    )
+                    delay(120L)
+                    fetchTailOnce()
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar(err.message ?: "Upload failed")
+                }
+            } finally {
+                cleanupFile?.delete()
+                isUploading = false
+            }
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { saved ->
+        val target = pendingCapture
+        pendingCapture = null
+        if (saved && target != null) {
+            uploadSelectedUri(target.uri, target.fileName, cleanupFile = target.file)
+        } else {
+            target?.file?.delete()
+        }
+    }
+
+    fun launchCameraCapture() {
+        try {
+            val target = AttachmentHelper.createCameraCaptureTarget(context)
+            pendingCapture = target
+            cameraLauncher.launch(target.uri)
+        } catch (_: Exception) {
+            pendingCapture?.file?.delete()
+            pendingCapture = null
+            scope.launch { snackbarHostState.showSnackbar(cameraUnavailableText) }
+        }
+    }
+
+    val cameraPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            launchCameraCapture()
+        } else {
+            scope.launch { snackbarHostState.showSnackbar(cameraDeniedText) }
+        }
+    }
+
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            uploadSelectedUri(uri, fallbackName = "image.jpg")
+        }
+    }
+
+    val filePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            uploadSelectedUri(uri, fallbackName = "upload.bin")
+        }
     }
 
     LaunchedEffect(paneId) {
@@ -692,10 +792,105 @@ fun PaneDetailScreen(
                     .clip(composerShape)
                     .background(colors.inputBg)
                     .border(1.dp, colors.border, composerShape)
-                    .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                Box {
+                    if (isUploading) {
+                        Box(
+                            modifier = Modifier.size(38.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.textPrimary,
+                            )
+                        }
+                    } else {
+                        TopBarActionButton(
+                            icon = Icons.Rounded.AttachFile,
+                            contentDescription = stringResource(R.string.pane_attach),
+                            onClick = { attachMenuExpanded = true },
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = attachMenuExpanded,
+                        onDismissRequest = { attachMenuExpanded = false },
+                        containerColor = colors.surface,
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.pane_attach_camera),
+                                    color = colors.textPrimary,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.PhotoCamera,
+                                    contentDescription = null,
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            onClick = {
+                                attachMenuExpanded = false
+                                val hasCam = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.CAMERA,
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasCam) {
+                                    launchCameraCapture()
+                                } else {
+                                    cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.pane_attach_gallery),
+                                    color = colors.textPrimary,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Image,
+                                    contentDescription = null,
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            onClick = {
+                                attachMenuExpanded = false
+                                runCatching { imagePickerLauncher.launch("image/*") }
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(R.string.pane_attach_file),
+                                    color = colors.textPrimary,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.InsertDriveFile,
+                                    contentDescription = null,
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            onClick = {
+                                attachMenuExpanded = false
+                                runCatching { filePickerLauncher.launch(arrayOf("*/*")) }
+                            },
+                        )
+                    }
+                }
+
                 Box(
                     modifier = Modifier
                         .weight(1f)

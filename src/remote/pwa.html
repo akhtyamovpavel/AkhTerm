@@ -191,6 +191,10 @@ button.icon-btn:hover{background:var(--elev);color:var(--fg)}
         <button onclick="sendKey('3')">3</button>
       </div>
       <div class="row" style="margin-top:4px">
+        <input id="fileUploadInput" type="file" class="hide" onchange="uploadPickedFile(this)">
+        <input id="cameraUploadInput" type="file" accept="image/*" capture="environment" class="hide" onchange="uploadPickedFile(this)">
+        <button class="ghost" type="button" title="Attach file or image" onclick="$('fileUploadInput').click()">File</button>
+        <button class="ghost" type="button" title="Take photo" onclick="$('cameraUploadInput').click()">Photo</button>
         <input id="promptInput" placeholder="Send prompt or reply..." onkeydown="if(event.key==='Enter'){sendPrompt()}">
         <button id="voiceBtn" class="ghost hide" type="button">Mic</button>
         <button class="primary" onclick="sendPrompt()">Send</button>
@@ -400,6 +404,20 @@ async function sendKey(key){if(activePaneId)await api('/api/v1/panes/'+encodeURI
 async function sendPrompt(){
   const inp=$('promptInput'),text=inp.value;if(!activePaneId||!text.trim())return;
   inp.value='';await api('/api/v1/panes/'+encodeURIComponent(activePaneId)+'/send',{text,enter:true});
+}
+async function uploadPickedFile(input){
+  const file=input?.files?.[0];if(!file||!activePaneId)return;
+  input.value='';
+  if(file.size>25*1024*1024){$('paneCpMsg').textContent='File exceeds 25 MB limit';return;}
+  $('paneCpMsg').textContent='Uploading '+file.name+'...';
+  try{
+    const url='/api/v2/panes/'+encodeURIComponent(activePaneId)+'/upload?filename='+encodeURIComponent(file.name)+'&insert=1';
+    const r=await fetch(url,{method:'POST',headers:{'Content-Type':file.type||'application/octet-stream'},body:file});
+    if(r.status===401){showPair();return;}
+    const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
+    $('paneCpMsg').textContent='Uploaded '+(j.filename||file.name)+' -> '+j.path;
+    const t=await api('/api/v1/panes/'+encodeURIComponent(activePaneId)+'/tail?lines=120');renderTail(t);
+  }catch(e){$('paneCpMsg').textContent='Upload failed: '+String(e.message||e);}
 }
 function unpair(){
   showPair('Disconnected.');

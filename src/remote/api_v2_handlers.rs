@@ -9,6 +9,7 @@ use crate::sys::json_lite::{parse_json, JsonVal};
 use super::cp::{handle_v2_checkpoints, handle_v2_undo_checkpoint};
 use super::dispatch::{handle_v2_broadcast, handle_v2_dispatch};
 use super::git::handle_v2_pane_diff;
+use super::upload::handle_v2_pane_upload;
 use super::{capability_list, ok_json_obj, V2BridgeRequest, API_VERSION_V2};
 
 pub fn dispatch_v2_bridge(req: V2BridgeRequest) -> RemoteBridgeResponse {
@@ -19,6 +20,7 @@ pub fn dispatch_v2_bridge(req: V2BridgeRequest) -> RemoteBridgeResponse {
         V2BridgeRequest::PaneDiff { pane_id } => handle_v2_pane_diff(&pane_id),
         V2BridgeRequest::PaneCheckpoints { pane_id } => handle_v2_checkpoints(&pane_id),
         V2BridgeRequest::UndoCheckpoint { pane_id } => handle_v2_undo_checkpoint(&pane_id),
+        V2BridgeRequest::PaneUpload { pane_id, filename, data, insert, enter } => handle_v2_pane_upload(&pane_id, &filename, &data, insert, enter),
         V2BridgeRequest::PolicyStatus => crate::policy_report::handle_v2_policy_status(),
         V2BridgeRequest::PolicyOverride { pane_id, secs } => crate::policy_report::handle_v2_policy_override(&pane_id, secs),
     }

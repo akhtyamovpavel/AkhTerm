@@ -8,6 +8,8 @@ mod dispatch;
 mod git;
 #[path = "api_v2_handlers.rs"]
 mod handlers;
+#[path = "api_v2_upload.rs"]
+mod upload;
 #[cfg(test)]
 #[path = "api_v2_tests.rs"]
 mod tests;
@@ -31,12 +33,13 @@ pub enum V2BridgeRequest {
     PaneDiff { pane_id: String },
     PaneCheckpoints { pane_id: String },
     UndoCheckpoint { pane_id: String },
+    PaneUpload { pane_id: String, filename: String, data: Vec<u8>, insert: bool, enter: bool },
     PolicyStatus,
     PolicyOverride { pane_id: String, secs: u64 },
 }
 
 pub(crate) fn capability_list() -> Vec<JsonVal> {
-    ["sse_replay", "token_scopes", "tailscale_qr", "dispatch", "broadcast", "pane_diff", "checkpoints", "policy_hypervisor"]
+    ["sse_replay", "token_scopes", "tailscale_qr", "dispatch", "broadcast", "pane_diff", "checkpoints", "policy_hypervisor", "pane_upload"]
         .iter().map(|s| JsonVal::Str((*s).into())).collect()
 }
 
@@ -114,6 +117,7 @@ fn parse_v2_pane_route(req: &HttpRequest, rest: &str) -> Result<RemoteBridgeRequ
         ("GET", "diff") => V2BridgeRequest::PaneDiff { pane_id: pid.into() },
         ("GET", "checkpoints") => V2BridgeRequest::PaneCheckpoints { pane_id: pid.into() },
         ("POST", "checkpoints/undo") => V2BridgeRequest::UndoCheckpoint { pane_id: pid.into() },
+        ("POST", "upload") => upload::parse_v2_upload(req, pid)?,
         _ => return Err(HttpResponse::error(404, "Not Found", "unknown v2 pane action")),
     };
     Ok(RemoteBridgeRequest::V2(v2))

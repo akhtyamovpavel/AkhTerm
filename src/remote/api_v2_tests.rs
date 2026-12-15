@@ -132,7 +132,8 @@ fn api_v2_and_remote_modules_preserve_mi_gates() {
     let checks = [
         ("src/remote/api_v2.rs", 60.0), ("src/remote/api_v2_handlers.rs", 60.0),
         ("src/remote/api_v2_dispatch.rs", 60.0), ("src/remote/api_v2_git.rs", 60.0),
-        ("src/remote/api_v2_cp.rs", 60.0), ("src/remote/api_v2_tests.rs", 58.0),
+        ("src/remote/api_v2_cp.rs", 60.0), ("src/remote/api_v2_upload.rs", 60.0),
+        ("src/remote/api_v2_upload_io.rs", 60.0), ("src/remote/api_v2_tests.rs", 58.0),
         ("src/remote/sse.rs", 60.0), ("src/remote/auth.rs", 58.0),
         ("src/remote/http.rs", 60.0), ("src/remote/server.rs", 60.0),
     ];
@@ -142,4 +143,27 @@ fn api_v2_and_remote_modules_preserve_mi_gates() {
         if mi < min_mi { failures.push(format!("{path} MI {mi:.2} < {min_mi:.1} (SLOC={sloc}, CC={cc})")); }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn upload_sanitizes_saves_0600_and_quotes_paths() {
+    use std::os::unix::fs::PermissionsExt;
+    use super::upload::{sanitize_upload_filename, save_uploaded_file, shell_quote_path};
+
+    assert_eq!(sanitize_upload_filename("../../etc/passwd", None), "passwd");
+    assert_eq!(sanitize_upload_filename("...secret.png", Some("image/png")), "secret.png");
+    assert_eq!(sanitize_upload_filename("", Some("image/jpeg")), "upload.jpg");
+    assert_eq!(sanitize_upload_filename("photo", Some("image/png")), "photo.png");
+    assert_eq!(sanitize_upload_filename("%D0%A4%D0%BE%D1%82%D0%BE%201.jpg", Some("image/jpeg")), "Фото_1.jpg");
+    assert_eq!(shell_quote_path("/tmp/akhterm-uploads/123-photo.jpg"), "/tmp/akhterm-uploads/123-photo.jpg");
+    assert_eq!(shell_quote_path("/tmp/my photo's.png"), "'/tmp/my photo'\\''s.png'");
+
+    let dir = std::env::temp_dir().join(format!("akhterm-upload-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let p1 = save_uploaded_file(&dir, "snap.png", b"\x89PNG\r\n").unwrap();
+    let p2 = save_uploaded_file(&dir, "snap.png", b"\x89PNG\r\n").unwrap();
+    assert_ne!(p1, p2);
+    assert_eq!(fs::read(&p1).unwrap(), b"\x89PNG\r\n");
+    assert_eq!(fs::metadata(&p1).unwrap().permissions().mode() & 0o777, 0o600);
+    let _ = fs::remove_dir_all(&dir);
 }
