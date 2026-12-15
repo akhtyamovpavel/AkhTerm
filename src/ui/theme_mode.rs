@@ -25,8 +25,8 @@ pub const LIGHT_ZINC_TOKENS: &str = "\
 @define-color border #e4e4e7;\n\
 @define-color border_strong #d4d4d8;\n\
 @define-color selected_border #a1a1aa;\n\
-@define-color drag_bg #e4e4ec;\n\
-@define-color drag_border #7c3aed;\n\
+@define-color drag_bg #e4e4e9;\n\
+@define-color drag_border #52525b;\n\
 @define-color text #18181b;\n\
 @define-color text_strong #09090b;\n\
 @define-color text_secondary #27272a;\n\
@@ -34,7 +34,7 @@ pub const LIGHT_ZINC_TOKENS: &str = "\
 @define-color muted #52525b;\n\
 @define-color disabled_text #a1a1aa;\n\
 @define-color focus #71717a;\n\
-@define-color caret #7c3aed;\n\
+@define-color caret #18181b;\n\
 @define-color scroll_thumb #d4d4d8;\n\
 @define-color scroll_thumb_hover #a1a1aa;\n\
 @define-color ready #047857;\n\
@@ -77,10 +77,10 @@ pub const LIGHT_ZINC_TOKENS: &str = "\
 @define-color danger_bg rgba(225, 29, 72, 0.12);\n\
 @define-color danger_border rgba(225, 29, 72, 0.38);\n\
 @define-color update_card_bg #ffffff;\n\
-@define-color update_accent #2563eb;\n\
-@define-color update_accent_hover #1d4ed8;\n\
+@define-color update_accent #18181b;\n\
+@define-color update_accent_hover #27272a;\n\
 @define-color update_accent_fg #ffffff;\n\
-@define-color update_link #1d4ed8;\n\
+@define-color update_link #27272a;\n\
 @define-color update_shadow rgba(9, 9, 11, 0.14);\n\
 @define-color sys_mon_bg #f4f4f5;\n\
 @define-color sys_mon_fg #27272a;\n\

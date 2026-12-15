@@ -707,7 +707,7 @@ pub mod i18n_text {
     pub const UPDATE_BTN_RETRY: UiText = UiText::new(c"Повторить", c"RETRY");
     pub fn update_btn_retry() -> &'static CStr { UPDATE_BTN_RETRY.cstr() }
 
-    pub const SIDEBAR_TITLE: UiText = UiText::new(c"ПРОЕКТЫ И СЕССИИ", c"PROJECTS & SESSIONS");
+    pub const SIDEBAR_TITLE: UiText = UiText::new(c"Проекты и сессии", c"Projects & sessions");
     pub fn sidebar_title() -> &'static CStr { SIDEBAR_TITLE.cstr() }
     pub const SIDEBAR_SEARCH_PLACEHOLDER: UiText = UiText::new(c"Поиск вкладки, каталога, tmux...", c"Search tab, folder, tmux...");
     pub fn sidebar_search_placeholder() -> &'static CStr { SIDEBAR_SEARCH_PLACEHOLDER.cstr() }

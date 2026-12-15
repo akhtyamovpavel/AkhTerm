@@ -232,7 +232,7 @@ fn sidebar_and_topbar_zero_ru_leak_in_en_and_consistent_in_ru() {
         for ok in ["В работе", "Готово", "Онлайн", "Нет связи"] {
             assert!(sb_ru.iter().any(|s| s == ok), "missing RU sidebar status {ok}");
         }
-        assert_none_equal(&sb_ru, &["Working", "Ready", "Online", "Disconnected", "PROJECTS & SESSIONS"], "sidebar");
+        assert_none_equal(&sb_ru, &["Working", "Ready", "Online", "Disconnected", "Projects & sessions"], "sidebar");
         crate::tests::cleanup_test_window(win, &sids);
     })));
 }
