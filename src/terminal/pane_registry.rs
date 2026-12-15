@@ -18,6 +18,7 @@ const HOOK_WAITING_TTL: Duration = Duration::from_secs(1800);
 const HOOK_DONE_TTL: Duration = Duration::from_secs(120);
 const HOOK_ERROR_TTL: Duration = Duration::from_secs(1800);
 const HOOK_OUTPUT_GRACE: Duration = Duration::from_secs(3);
+const PENDING_RESTORE_GRACE: Duration = Duration::from_secs(8);
 
 static NEXT_GLOBAL_PANE: AtomicU64 = AtomicU64::new(1);
 static SPAWNED_PANE_IDS: OnceLock<Mutex<HashMap<usize, PaneId>>> = OnceLock::new();
@@ -108,6 +109,8 @@ pub struct PaneRecord {
     pub hook_state: Option<PaneHookState>,
     pub custom_badge: Option<String>,
     pub cmd_marks: crate::cmd_marks::CmdMarkHistory,
+    pub last_proxy_env: Vec<(String, String)>,
+    pub pending_restore: Option<(crate::pane_restore::PaneRestoreSpec, Instant)>,
 }
 
 impl PaneRecord {
@@ -149,7 +152,24 @@ impl PaneRecord {
             hook_state: None,
             custom_badge: None,
             cmd_marks: crate::cmd_marks::CmdMarkHistory::default(),
+            last_proxy_env: Vec::new(),
+            pending_restore: None,
         }
+    }
+
+    pub fn set_pending_restore(
+        &mut self,
+        spec: crate::pane_restore::PaneRestoreSpec,
+        now: Instant,
+    ) {
+        let clean = spec.sanitized();
+        self.last_proxy_env.clone_from(&clean.proxy_env);
+        self.pending_restore = clean.has_launch_command().then_some((clean, now));
+    }
+
+    pub fn active_pending_restore(&self, now: Instant) -> Option<&crate::pane_restore::PaneRestoreSpec> {
+        let (spec, started_at) = self.pending_restore.as_ref()?;
+        (now.saturating_duration_since(*started_at) < PENDING_RESTORE_GRACE).then_some(spec)
     }
 
     #[cfg(test)]

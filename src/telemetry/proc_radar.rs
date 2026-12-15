@@ -126,7 +126,7 @@ fn read_proc_entry(pid: i32, ppid: i32) -> Option<ProcEntry> {
     Some(ProcEntry { pid, ppid, pgrp, argv })
 }
 
-fn collect_proc_tree(root_pid: i32) -> (HashSet<i32>, Vec<ProcEntry>) {
+pub(crate) fn collect_proc_tree(root_pid: i32) -> (HashSet<i32>, Vec<ProcEntry>) {
     let mut visited = HashSet::new();
     let mut queue = vec![(root_pid, 0)];
     let mut procs = Vec::new();

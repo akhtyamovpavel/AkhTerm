@@ -4,7 +4,7 @@ mod jsonl_parse;
 #[path = "tokens_ui.rs"]
 mod tokens_ui;
 #[path = "transcript_owner.rs"]
-mod transcript_owner;
+pub(crate) mod transcript_owner;
 #[path = "agent_activity.rs"]
 pub mod agent_activity;
 

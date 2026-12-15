@@ -690,8 +690,12 @@ pub(crate) fn add_remote_session(host: &str, tmux_session: Option<&str>) -> usiz
 }
 
 pub(crate) fn open_tab(tab: Tab) -> usize {
+    open_tab_with_restore(tab, None)
+}
+
+fn open_tab_with_restore(tab: Tab, restore: Option<&crate::pane_restore::PaneRestoreSpec>) -> usize {
     match tab {
-        Tab::Local { profile, cwd } => open_local_tab(profile, &cwd),
+        Tab::Local { profile, cwd } => open_local_tab_with_restore(profile, &cwd, restore),
         Tab::Remote(ref remote) => {
             let title = remote.title();
             let args = remote.argv();
@@ -702,6 +706,14 @@ pub(crate) fn open_tab(tab: Tab) -> usize {
 }
 
 pub(crate) fn open_local_tab(profile: String, cwd: &str) -> usize {
+    open_local_tab_with_restore(profile, cwd, None)
+}
+
+fn open_local_tab_with_restore(
+    profile: String,
+    cwd: &str,
+    restore: Option<&crate::pane_restore::PaneRestoreSpec>,
+) -> usize {
     let (info, shell) = APP.with(|cell| {
         let state = cell.borrow();
         let config = &state.as_ref().expect("app is initialized").config;
@@ -714,7 +726,8 @@ pub(crate) fn open_local_tab(profile: String, cwd: &str) -> usize {
     } else {
         (SessionCategory::Project, shell.as_str())
     };
-    add_tab(&info.title, &info.directory, &cwd, category, &[command], tab)
+    let active_restore = (category == SessionCategory::Project).then_some(restore).flatten();
+    add_tab_with_restore(&info.title, &info.directory, &cwd, category, &[command], tab, active_restore)
 }
 
 pub(crate) fn open_default_tab() {
@@ -759,7 +772,17 @@ fn apply_app_vte_prefs(vte: *mut GtkWidget) {
 }
 
 pub(crate) fn create_terminal(cwd: &str, argv: &[&str], sid: usize, scale: f64) -> (*mut GtkWidget, i32) {
-    let (vte, pid) = session::create_vte_widget(cwd, argv);
+    create_terminal_with_env(cwd, argv, sid, scale, &[])
+}
+
+pub(crate) fn create_terminal_with_env(
+    cwd: &str,
+    argv: &[&str],
+    sid: usize,
+    scale: f64,
+    extra_env: &[(String, String)],
+) -> (*mut GtkWidget, i32) {
+    let (vte, pid) = session::create_vte_widget_with_env(cwd, argv, extra_env);
     apply_app_vte_prefs(vte);
     let handlers = [
         (c"key-press-event", shortcuts::window_key_press_cb() as *const c_void),
@@ -793,8 +816,9 @@ fn spawn_tab_widgets(
     argv: &[&str],
     scale: f64,
     stack: *mut GtkWidget,
+    extra_env: &[(String, String)],
 ) -> (*mut GtkWidget, *mut GtkWidget, split_pane::TabPanes, i32) {
-    let (vte, pid) = create_terminal(cwd, argv, sid, scale);
+    let (vte, pid) = create_terminal_with_env(cwd, argv, sid, scale, extra_env);
     let term_scroll = split_pane::wrap_vte_scroll(vte);
     let panes = split_pane::TabPanes::new(term_scroll, vte);
     mount_tab_stack(stack, panes.root, sid);
@@ -859,16 +883,44 @@ pub(crate) fn add_tab(
     argv: &[&str],
     tab: Tab,
 ) -> usize {
+    add_tab_with_restore(title, profile_cwd, cwd, category, argv, tab, None)
+}
+
+fn apply_pane_restore(
+    s: &mut TermSession,
+    vte: *mut GtkWidget,
+    spec: &crate::pane_restore::PaneRestoreSpec,
+    now: Instant,
+) {
+    if let Some(rec) = s.pane_registry.by_vte_mut(vte) {
+        rec.set_pending_restore(spec.clone(), now);
+    }
+    crate::pane_restore::schedule_pane_restore(vte, spec);
+}
+
+fn add_tab_with_restore(
+    title: &str,
+    profile_cwd: &str,
+    cwd: &str,
+    category: SessionCategory,
+    argv: &[&str],
+    tab: Tab,
+    restore: Option<&crate::pane_restore::PaneRestoreSpec>,
+) -> usize {
     let Some((sid, scale, stack, sidebar, tab_strip)) = reserve_tab_slot() else {
         return 0;
     };
-    let (vte, scroll_wrap, panes, child_pid) = spawn_tab_widgets(sid, cwd, argv, scale, stack);
+    let extra_env = restore.map_or(&[][..], |r| r.proxy_env.as_slice());
+    let (vte, scroll_wrap, panes, child_pid) = spawn_tab_widgets(sid, cwd, argv, scale, stack, extra_env);
     let sidebar_row = sidebar.append_tab_with_handlers(category, sid, sidebar_row_handlers());
     let top_tab = tab_strip.append(sid, category, tab_strip_handlers());
-    let session = build_term_session(SessionInit {
+    let mut session = build_term_session(SessionInit {
         sid, title: title.to_owned(), profile_cwd: profile_cwd.to_owned(), cwd: cwd.to_owned(),
         category, vte, scroll_wrap, panes, sidebar_row, top_tab, child_pid, tab,
     });
+    if let Some(spec) = restore {
+        apply_pane_restore(&mut session, vte, spec, Instant::now());
+    }
     app_state::with_app_mut(|app| {
         app.sessions.push(session);
         app.active_id = sid;
@@ -1570,9 +1622,11 @@ fn spawn_local_secondary(
     fallback_cwd: &str,
     shell: &str,
     scale: f64,
+    restore: Option<&crate::pane_restore::PaneRestoreSpec>,
 ) -> split_pane::SpawnedPane {
     let cwd = split_pane::resolve_pane_cwd(raw_cwd, fallback_cwd);
-    let (vte, child_pid) = create_terminal(&cwd, &[shell], sid, scale);
+    let extra_env = restore.map_or(&[][..], |r| r.proxy_env.as_slice());
+    let (vte, child_pid) = create_terminal_with_env(&cwd, &[shell], sid, scale, extra_env);
     let scroll = split_pane::wrap_vte_scroll(vte);
     split_pane::SpawnedPane { scroll, vte, child_pid, cwd, remote: None }
 }
@@ -1597,9 +1651,10 @@ fn spawn_one_secondary_pane(
     shell: &str,
     scale: f64,
     seq: usize,
+    restore: Option<&crate::pane_restore::PaneRestoreSpec>,
 ) -> split_pane::SpawnedPane {
     match leaf {
-        SplitLeaf::Local(raw) => spawn_local_secondary(sid, &raw, fallback_cwd, shell, scale),
+        SplitLeaf::Local(raw) => spawn_local_secondary(sid, &raw, fallback_cwd, shell, scale, restore),
         SplitLeaf::Remote(conn) => spawn_remote_secondary(sid, conn, scale, seq),
     }
 }
@@ -1610,20 +1665,25 @@ fn spawn_secondary_panes(
     fallback_cwd: &str,
     shell: &str,
     scale: f64,
-) -> (Vec<split_pane::SpawnedPane>, Vec<*mut GtkWidget>) {
+    tab_idx: usize,
+    state: &TabsState,
+) -> (Vec<split_pane::SpawnedPane>, Vec<*mut GtkWidget>, Vec<Option<crate::pane_restore::PaneRestoreSpec>>) {
     let mut leaves = Vec::new();
     tree.secondary_leaves(&mut leaves);
     let mut spawned = Vec::with_capacity(leaves.len());
     let mut scrolls = Vec::with_capacity(leaves.len());
+    let mut restores = Vec::with_capacity(leaves.len());
     for (idx, leaf) in leaves.into_iter().enumerate() {
-        let pane = spawn_one_secondary_pane(sid, leaf, fallback_cwd, shell, scale, idx + 1);
+        let spec = state.pane_restore_at(tab_idx, idx + 1).cloned();
+        let pane = spawn_one_secondary_pane(sid, leaf, fallback_cwd, shell, scale, idx + 1, spec.as_ref());
         scrolls.push(pane.scroll);
         spawned.push(pane);
+        restores.push(spec);
     }
-    (spawned, scrolls)
+    (spawned, scrolls, restores)
 }
 
-fn restore_session_splits(sid: usize, tree: &SplitTree) {
+fn restore_session_splits(sid: usize, tree: &SplitTree, tab_idx: usize, state: &TabsState) {
     let ctx = app_state::with_app(|app| {
         let s = app.sessions.iter().find(|s| s.id == sid)?;
         let allowed = s.category == SessionCategory::Project || s.remote().is_some();
@@ -1633,12 +1693,17 @@ fn restore_session_splits(sid: usize, tree: &SplitTree) {
     let Some((fallback_cwd, shell, scale)) = ctx else {
         return;
     };
-    let (spawned, raw_scrolls) = spawn_secondary_panes(sid, tree, &fallback_cwd, &shell, scale);
+    let (spawned, raw_scrolls, restores) =
+        spawn_secondary_panes(sid, tree, &fallback_cwd, &shell, scale, tab_idx, state);
+    let now = Instant::now();
     let op = app_state::with_app_mut(|app| {
         let s = app.sessions.iter_mut().find(|s| s.id == sid)?;
-        for p in &spawned {
+        for (p, spec_opt) in spawned.iter().zip(restores.iter()) {
             let host = p.remote.as_ref().map(|r| r.host.as_str());
             register_split_pane(s, p.vte, p.scroll, p.child_pid, p.cwd.clone(), host);
+            if let Some(spec) = spec_opt {
+                apply_pane_restore(s, p.vte, spec, now);
+            }
         }
         s.panes.prepare_restore_splits(s.scroll_wrap, s.vte, tree.clone(), spawned)
     })
@@ -1646,16 +1711,16 @@ fn restore_session_splits(sid: usize, tree: &SplitTree) {
     split_pane::finish_restore_splits(op, &raw_scrolls);
 }
 
-fn apply_restored_meta(sid: usize, pinned: Option<&str>, splits: Option<&SplitTree>) {
-    if let Some(pinned) = pinned {
+fn apply_restored_meta(sid: usize, tab_idx: usize, state: &TabsState) {
+    if let Some(pinned) = state.pinned_at(tab_idx) {
         app_state::with_app_mut(|app| {
             if let Some(s) = app.sessions.iter_mut().find(|s| s.id == sid) {
                 s.set_pinned_title(Some(pinned));
             }
         });
     }
-    if let Some(tree) = splits {
-        restore_session_splits(sid, tree);
+    if let Some(tree) = state.splits_at(tab_idx) {
+        restore_session_splits(sid, tree, tab_idx, state);
     }
 }
 
@@ -1676,8 +1741,8 @@ pub(crate) fn restore_tabs() {
     apply_restored_font_scale(state.font_scale());
     let mut ids = Vec::with_capacity(state.tabs.len());
     for (idx, tab) in state.tabs.iter().cloned().enumerate() {
-        let sid = open_tab(tab);
-        apply_restored_meta(sid, state.pinned_at(idx), state.splits_at(idx));
+        let sid = open_tab_with_restore(tab, state.pane_restore_at(idx, 0));
+        apply_restored_meta(sid, idx, &state);
         if let Some(tail) = tails.remove(&idx) {
             crate::scrollback_restore::replay_for_session(sid, &tail);
         }
@@ -1695,6 +1760,7 @@ fn snapshot_session_meta(s: &mut TermSession, tab: &Tab) -> TabMeta {
     } else if s.is_dynamic_ssh() {
         meta.splits = None;
     }
+    meta.panes = crate::pane_restore_proc::capture_session_panes(s, tab);
     meta
 }
 

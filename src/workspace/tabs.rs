@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::ffi::{flock, GTK_ORIENTATION_HORIZONTAL, GTK_ORIENTATION_VERTICAL};
+use crate::pane_restore::PaneRestoreSpec;
 use crate::paths::{state_dir, write_state_file};
 use crate::proc_radar::shell_quote;
 
@@ -243,11 +244,12 @@ impl SplitTree {
 pub struct TabMeta {
     pub pinned_title: Option<String>,
     pub splits: Option<SplitTree>,
+    pub panes: Vec<(usize, PaneRestoreSpec)>,
 }
 
 impl TabMeta {
     pub fn is_empty(&self) -> bool {
-        self.pinned_title.is_none() && self.splits.is_none()
+        self.pinned_title.is_none() && self.splits.is_none() && self.panes.is_empty()
     }
 }
 
@@ -387,6 +389,12 @@ fn normalize_entry(tab: &Tab, entry: &mut TabMeta) {
     } else {
         None
     };
+    let max_idx = if matches!(tab, Tab::Local { .. }) {
+        entry.splits.as_ref().map_or(0, |t| t.counts().1)
+    } else {
+        usize::MAX
+    };
+    entry.panes = crate::pane_restore::normalize_tab_panes(matches!(tab, Tab::Local { .. }), max_idx, &entry.panes);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -439,6 +447,15 @@ impl TabsState {
 
     pub fn splits_at(&self, index: usize) -> Option<&SplitTree> {
         self.meta.get(index)?.splits.as_ref()
+    }
+
+    pub fn pane_restore_at(&self, tab_index: usize, pane_index: usize) -> Option<&PaneRestoreSpec> {
+        self.meta
+            .get(tab_index)?
+            .panes
+            .iter()
+            .find(|(idx, _)| *idx == pane_index)
+            .map(|(_, spec)| spec)
     }
 
     pub fn encode(&self) -> String {
@@ -506,10 +523,15 @@ fn push_meta_tokens(idx: usize, tab: &Tab, entry: &TabMeta, out: &mut Vec<String
             tree.push_tokens(out);
         }
     }
+    if matches!(tab, Tab::Local { .. }) {
+        for (pane_idx, spec) in &entry.panes {
+            spec.push_tokens(idx, *pane_idx, out);
+        }
+    }
 }
 
 fn is_meta_tag(key: &str, v2: bool) -> bool {
-    key == "meta:pinned" || key == "meta:split" || (v2 && key == "meta:scale")
+    key == "meta:pinned" || key == "meta:split" || (v2 && matches!(key, "meta:scale" | "meta:pane"))
 }
 
 fn decode_body<'a>(
@@ -539,6 +561,19 @@ fn decode_scale_meta<'a>(fields: &mut impl Iterator<Item = &'a str>) -> Option<u
     Some(font_scale_to_permille(f64::from(raw) / 1000.0))
 }
 
+fn decode_pane_meta<'a>(
+    tabs: &[Tab],
+    meta: &mut [TabMeta],
+    fields: &mut impl Iterator<Item = &'a str>,
+) -> Option<()> {
+    let (idx, pane_idx, spec) = PaneRestoreSpec::decode_tokens(fields)?;
+    matches!(tabs.get(idx)?, Tab::Local { .. }).then(|| {
+        if !spec.is_empty() {
+            meta[idx].panes.push((pane_idx, spec));
+        }
+    })
+}
+
 fn decode_meta_entry<'a>(
     key: &str,
     tabs: &[Tab],
@@ -550,6 +585,9 @@ fn decode_meta_entry<'a>(
     if key == "meta:scale" {
         *scale = decode_scale_meta(fields)?;
         return Some(());
+    }
+    if key == "meta:pane" {
+        return decode_pane_meta(tabs, meta, fields);
     }
     let idx: usize = fields.next()?.parse().ok()?;
     let tab = tabs.get(idx)?;
@@ -728,8 +766,8 @@ mod tests {
         let mut store = TabStore { path: path.clone(), last_written: None, retry_at: Instant::now() };
         let t1 = Tab::Local { profile: "shell".into(), cwd: "/tmp/one".into() };
         let t2 = Tab::Local { profile: "shell".into(), cwd: "/tmp/two".into() };
-        store.checkpoint(TabsState::with_meta(1, vec![t1.clone(), t2], vec![TabMeta { pinned_title: Some("Один".into()), splits: None }]));
-        store.checkpoint(TabsState::with_meta(0, vec![t1.clone()], vec![TabMeta { pinned_title: Some("Один".into()), splits: None }]));
+        store.checkpoint(TabsState::with_meta(1, vec![t1.clone(), t2], vec![TabMeta { pinned_title: Some("Один".into()), splits: None, panes: Vec::new() }]));
+        store.checkpoint(TabsState::with_meta(0, vec![t1.clone()], vec![TabMeta { pinned_title: Some("Один".into()), splits: None, panes: Vec::new() }]));
         let after_one_close = read_state(&path).unwrap().unwrap();
         assert_eq!(after_one_close.tabs, vec![t1]);
         assert_eq!(after_one_close.pinned_at(0), Some("Один"));
@@ -757,8 +795,8 @@ mod tests {
             Tab::remote("prod", Some("deploy")),
         ];
         let meta = vec![
-            TabMeta { pinned_title: Some("Бэкенд · ЦУ".into()), splits: Some(tree.clone()) },
-            TabMeta { pinned_title: Some("Прод деплой".into()), splits: None },
+            TabMeta { pinned_title: Some("Бэкенд · ЦУ".into()), splits: Some(tree.clone()), panes: Vec::new() },
+            TabMeta { pinned_title: Some("Прод деплой".into()), splits: None, panes: Vec::new() },
         ];
         let state = TabsState::with_meta(1, tabs, meta);
         let dir = std::env::temp_dir().join(format!("akhterm_tabs_test_{}", std::process::id()));

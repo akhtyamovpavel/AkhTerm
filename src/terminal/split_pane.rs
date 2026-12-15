@@ -190,6 +190,21 @@ impl LayoutNode {
             ),
         }
     }
+
+    fn collect_secondary_scrolls(
+        &self,
+        primary_scroll: *mut GtkWidget,
+        out: &mut Vec<*mut GtkWidget>,
+    ) {
+        match self {
+            Self::Leaf(w) if *w == primary_scroll => {}
+            Self::Leaf(w) => out.push(*w),
+            Self::Split { first, second, .. } => {
+                first.collect_secondary_scrolls(primary_scroll, out);
+                second.collect_secondary_scrolls(primary_scroll, out);
+            }
+        }
+    }
 }
 
 fn leaf_to_split(
@@ -949,6 +964,24 @@ impl TabPanes {
         }
     }
 
+    pub fn ordered_vtes(
+        &self,
+        primary_scroll: *mut GtkWidget,
+        primary_vte: *mut GtkWidget,
+    ) -> Vec<*mut GtkWidget> {
+        let mut out = vec![primary_vte];
+        if !self.extra.is_empty() {
+            let mut scrolls = Vec::with_capacity(self.extra.len());
+            self.layout.collect_secondary_scrolls(primary_scroll, &mut scrolls);
+            for scroll in scrolls {
+                if let Some(pane) = self.extra.iter().find(|p| p.scroll == scroll) {
+                    out.push(pane.vte);
+                }
+            }
+        }
+        out
+    }
+
     pub fn snapshot_splits(&mut self, primary_scroll: *mut GtkWidget) -> Option<SplitTree> {
         self.snapshot_splits_for_tab(primary_scroll, &Tab::local("shell"))
     }
@@ -1358,7 +1391,7 @@ mod tests {
 
         with_headless_gtk(|| {
             let snap = record_nested_real_splits(s_right, s_bot);
-            let meta = vec![TabMeta { pinned_title: None, splits: Some(snap) }];
+            let meta = vec![TabMeta { pinned_title: None, splits: Some(snap), panes: Vec::new() }];
             let state = TabsState::with_meta(0, vec![Tab::Local { profile: "shell".into(), cwd: s_main.into() }], meta);
             let restored = TabsState::decode(&state.encode()).unwrap().splits_at(0).unwrap().clone();
             verify_restored_real_splits(restored, s_main, s_right, s_bot);
