@@ -71,6 +71,9 @@
     <string name="pane_focus_sent">Focused on desktop</string>
     <string name="pane_autoscroll_on">Auto-scroll on</string>
     <string name="pane_autoscroll_off">Auto-scroll paused</string>
+    <string name="pane_wrap_on">Line wrap on</string>
+    <string name="pane_wrap_off">Raw horizontal scroll</string>
+    <string name="pane_more_actions">More actions</string>
     <string name="pane_approval_header">Approval required</string>
     <string name="pane_prompt_placeholder">Send prompt or reply…</string>
     <string name="pane_send">Send</string>
@@ -103,8 +106,8 @@
     <string name="settings_notifications_denied">Disabled</string>
     <string name="settings_theme_section">Appearance</string>
     <string name="settings_theme_system">System</string>
-    <string name="settings_theme_dark">Dark Zinc</string>
-    <string name="settings_theme_light">Light Zinc</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_theme_light">Light</string>
     <string name="settings_danger_section">Device pairing</string>
     <string name="settings_unpair_button">Unpair device</string>
     <string name="settings_unpair_dialog_title">Unpair this device?</string>
@@ -121,7 +124,7 @@
     <string name="notif_connection_waiting">%1$d pane(s) need approval</string>
     <string name="notif_connection_idle">Monitoring %1$d pane(s)</string>
     <string name="notif_connection_reconnecting">Reconnecting to %1$s…</string>
-    <string name="notif_connection_unauthorized">Token revoked — tap to pair again</string>
+    <string name="notif_connection_unauthorized">Token revoked, tap to pair again</string>
     <string name="notif_action_approve">Approve</string>
     <string name="notif_action_no">No</string>
     <string name="notif_action_reply">Reply</string>

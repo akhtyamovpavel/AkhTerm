@@ -1,8 +1,12 @@
 package org.akhterm.mobile.data.repository
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import okhttp3.Response
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
@@ -38,6 +42,7 @@ class RemoteRepository(
     private val apiClient: RemoteApiClient,
     private val tokenStore: SecureTokenStore,
 ) {
+    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _credentials = MutableStateFlow(tokenStore.load())
     val credentials: StateFlow<PairedCredentials?> = _credentials.asStateFlow()
 
@@ -147,11 +152,13 @@ class RemoteRepository(
 
     suspend fun unpair(): Result<Unit> {
         val creds = _credentials.value
-        if (creds != null) {
-            // Best-effort remote revoke; local credentials are always cleared even when offline.
-            runCatching { apiClient.unpair(creds) }
-        }
         clearLocalCredentials()
+        if (creds != null) {
+            // Fire-and-forget remote revoke so unreachable desktop IPs never stall UI navigation.
+            backgroundScope.launch {
+                runCatching { apiClient.unpair(creds) }
+            }
+        }
         return Result.success(Unit)
     }
 

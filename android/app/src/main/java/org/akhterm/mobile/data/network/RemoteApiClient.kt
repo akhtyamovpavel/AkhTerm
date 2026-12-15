@@ -56,6 +56,15 @@ class RemoteApiClient(
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
+        .build()
+
+    private val unpairClient: OkHttpClient = baseClient.newBuilder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(2, TimeUnit.SECONDS)
+        .writeTimeout(2, TimeUnit.SECONDS)
+        .callTimeout(3, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
         .build()
 
     // Server emits SSE heartbeats every 15s; 45s read timeout detects silently dead TCP links.
@@ -185,6 +194,7 @@ class RemoteApiClient(
                 token = creds.token,
             ) { post(emptyBody) },
             UnpairResponse.serializer(),
+            client = unpairClient,
         )
     }
 
@@ -307,9 +317,10 @@ class RemoteApiClient(
     private suspend fun <T> executeRequest(
         request: Request,
         serializer: KSerializer<T>,
+        client: OkHttpClient = restClient,
     ): Result<T> = withContext(Dispatchers.IO) {
         try {
-            restClient.newCall(request).execute().use { response ->
+            client.newCall(request).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     val serverError = try {

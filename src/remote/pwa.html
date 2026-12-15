@@ -215,7 +215,15 @@ async function sendPrompt(){
   const inp=$('promptInput'),text=inp.value;if(!activePaneId||!text.trim())return;
   inp.value='';await api('/api/v1/panes/'+encodeURIComponent(activePaneId)+'/send',{text,enter:true});
 }
-async function unpair(){try{await api('/api/v1/unpair',{});}catch(_){}showPair('Disconnected.');}
+function unpair(){
+  showPair('Disconnected.');
+  try{
+    const ctrl=typeof AbortController!=='undefined'?new AbortController():null;
+    const t=ctrl?setTimeout(()=>ctrl.abort(),2000):null;
+    fetch('/api/v1/unpair',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:ctrl?.signal})
+      .catch(()=>{}).finally(()=>{if(t)clearTimeout(t);});
+  }catch(_){}
+}
 (async function boot(){
   renderHostSwitcher();ensurePaneV2Controls();
   const origStart=startStream;

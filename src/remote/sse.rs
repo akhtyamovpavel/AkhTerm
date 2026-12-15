@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::net::TcpStream;
 use std::sync::Mutex;
+use std::time::Duration;
 
 pub const MAX_SSE_CLIENTS: usize = 16;
 pub const MAX_REPLAY_EVENTS: usize = 128;
@@ -148,6 +149,7 @@ impl SseHub {
         last_event_id: Option<u64>,
         initial_snapshot: Option<&str>,
     ) -> io::Result<u64> {
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
         stream.write_all(sse_handshake_headers().as_bytes())?;
         stream.flush()?;
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -181,13 +183,10 @@ impl SseHub {
     }
 
     pub fn watched_pane_ids(&self) -> Vec<String> {
-        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut out = Vec::new();
-        for c in &guard.clients {
-            if let Some(pid) = &c.pane_id {
-                if !out.contains(pid) {
-                    out.push(pid.clone());
-                }
+        let mut out: Vec<String> = Vec::new();
+        for c in &self.inner.lock().unwrap_or_else(|e| e.into_inner()).clients {
+            if let Some(pid) = c.pane_id.as_ref().filter(|&p| !out.contains(p)) {
+                out.push(pid.clone());
             }
         }
         out
