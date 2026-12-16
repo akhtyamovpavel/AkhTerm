@@ -309,9 +309,12 @@ extern "C" fn on_stop_clicked(_btn: *mut GtkWidget, data: *mut c_void) {
 }
 
 extern "C" fn on_revoke_clicked(_btn: *mut GtkWidget, data: *mut c_void) {
-    let payload = unsafe { &*data.cast::<RevokePayload>() };
-    wire::revoke_device(&payload.device_id);
-    rebuild_devices_list(&payload.inner);
+    let (device_id, inner) = {
+        let payload = unsafe { &*data.cast::<RevokePayload>() };
+        (payload.device_id.clone(), Rc::clone(&payload.inner))
+    };
+    wire::revoke_device(&device_id);
+    rebuild_devices_list(&inner);
 }
 
 #[link(name = "gtk-3")]

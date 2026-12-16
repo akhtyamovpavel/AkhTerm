@@ -93,7 +93,7 @@ extern "C" fn on_open(_: *mut GtkWidget, data: *mut c_void) {
 extern "C" fn on_insert(_: *mut GtkWidget, data: *mut c_void) {
     if let Some(inner) = unsafe { data.cast::<BannerInner>().as_ref() } {
         let (vte, paths) = inner.insert_target.borrow().clone();
-        if !vte.is_null() && !paths.is_empty() {
+        if crate::app_state::has_live_vte(vte) && !paths.is_empty() {
             let text = format_shell_paths(&paths);
             feed_vte_text(vte, &text, false);
         }

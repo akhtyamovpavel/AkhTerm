@@ -1258,7 +1258,15 @@ extern "C" fn on_reconnect_active(_btn: *mut GtkWidget, _data: *mut c_void) {
 }
 
 enum ReconnectPlan {
-    Replace { argv: Vec<String>, title: String, cwd: String, scale: f64, old_pid: i32 },
+    Replace {
+        argv: Vec<String>,
+        title: String,
+        cwd: String,
+        scale: f64,
+        old_pid: i32,
+        target_vte: *mut GtkWidget,
+        host: String,
+    },
     DynamicInShell { vte: *mut GtkWidget, pane_pid: i32, ssh_pid: i32, cmd: String, host: String },
 }
 
@@ -1271,16 +1279,29 @@ struct DynamicPoll {
     sid: usize, vte: *mut GtkWidget, pane_pid: i32, ssh_pid: i32, cmd: String, tries: u8,
 }
 
+struct ReplaceSpec {
+    target_vte: *mut GtkWidget,
+    vte: *mut GtkWidget,
+    pid: i32,
+    title: String,
+    host: String,
+}
+
+fn build_remote_replace_plan(s: &TermSession, vte: *mut GtkWidget, r: &RemoteConnection, scale: f64) -> ReconnectPlan {
+    let target_vte = if s.panes.contains_vte(vte) { vte } else { s.vte };
+    let old_pid = s.pid_for_vte(target_vte);
+    ReconnectPlan::Replace {
+        argv: r.argv(), title: r.title(), cwd: s.cwd.clone(), scale, old_pid, target_vte, host: r.host.clone(),
+    }
+}
+
 fn snapshot_reconnect_ctx(app: &AppState, sid: usize) -> Option<Result<ReconnectPlan, DynamicCtx>> {
     let s = app.sessions.iter().find(|s| s.id == sid)?;
-    if let Some(r) = s.remote() {
-        let plan = ReconnectPlan::Replace {
-            argv: r.argv(), title: r.title(), cwd: s.cwd.clone(), scale: app.font_scale, old_pid: s.child_pid,
-        };
-        return Some(Ok(plan));
+    let vte = s.active_vte();
+    if let Some(r) = s.panes.remote_for_vte(vte, s.scroll_wrap, s.vte).or_else(|| s.remote()) {
+        return Some(Ok(build_remote_replace_plan(s, vte, r, app.font_scale)));
     }
     if !s.is_dynamic_ssh() { return None; }
-    let vte = s.active_vte();
     let replace_meta = (vte == s.vte).then(|| (s.title.clone(), s.cwd.clone(), app.font_scale));
     let tmux = s.remote_tmux.as_ref().map(|(sess, ..)| sess.clone());
     Some(Err(DynamicCtx {
@@ -1298,7 +1319,9 @@ fn plan_dynamic_reconnect(ctx: DynamicCtx) -> Option<ReconnectPlan> {
         cmdline.as_deref(), &host, ctx.tmux.as_deref(),
     )?;
     if let Some((title, cwd, scale)) = ctx.replace_meta.filter(|_| ssh_pid > 0 && ssh_pid == ctx.pane_pid) {
-        return Some(ReconnectPlan::Replace { argv, title, cwd, scale, old_pid: ctx.pane_pid });
+        return Some(ReconnectPlan::Replace {
+            argv, title, cwd, scale, old_pid: ctx.pane_pid, target_vte: ctx.vte, host,
+        });
     }
     let cmd = crate::ssh_detect::format_shell_argv(&argv);
     Some(ReconnectPlan::DynamicInShell { vte: ctx.vte, pane_pid: ctx.pane_pid, ssh_pid, cmd, host })
@@ -1361,12 +1384,12 @@ fn reconnect_dynamic_in_shell(sid: usize, vte: *mut GtkWidget, pane_pid: i32, ss
 
 pub(crate) fn reconnect_session(sid: usize) {
     match plan_reconnect(sid) {
-        Some(ReconnectPlan::Replace { argv, title, cwd, scale, old_pid }) => {
+        Some(ReconnectPlan::Replace { argv, title, cwd, scale, old_pid, target_vte, host }) => {
             stop_ssh(old_pid);
             crate::ssh_mux::prune_stale_socket_from_argv(&argv);
             let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
             let (vte, pid) = create_terminal(&cwd, &refs, sid, scale);
-            replace_terminal(sid, vte, pid, title);
+            replace_terminal(sid, ReplaceSpec { target_vte, vte, pid, title, host });
             select_session(sid);
         }
         Some(ReconnectPlan::DynamicInShell { vte, pane_pid, ssh_pid, cmd, host }) => {
@@ -1392,10 +1415,12 @@ fn reset_replaced_session(
     vte: *mut GtkWidget,
     pid: i32,
     title: String,
+    host: &str,
 ) -> *mut GtkWidget {
     let old_vte = std::mem::replace(&mut s.vte, vte);
+    s.panes.rebind_primary_vte(vte);
     s.pane_registry.remove_by_vte(old_vte);
-    s.pane_registry.register(vte, s.scroll_wrap, pid, s.cwd.clone());
+    register_split_pane(s, vte, s.scroll_wrap, pid, s.cwd.clone(), (!host.is_empty()).then_some(host));
     s.focus_pane(vte);
     s.child_pid = pid;
     s.proc_info = proc_radar::inspect_proc_tree(pid);
@@ -1409,16 +1434,36 @@ fn reset_replaced_session(
     old_vte
 }
 
-fn replace_terminal(sid: usize, vte: *mut GtkWidget, pid: i32, title: String) {
-    let swapped = app_state::with_app_mut(|app| {
-        let s = app.sessions.iter_mut().find(|s| s.id == sid)?;
-        if let Some(pane) = s.pane_registry.by_vte(s.vte) { app.remote_telemetry.reset_session(pane.probe_id); }
-        let old_vte = reset_replaced_session(s, vte, pid, title);
-        Some((old_vte, s.scroll_wrap))
-    })
-    .flatten();
+fn replace_extra_pane(s: &mut TermSession, spec: &ReplaceSpec) -> Option<(*mut GtkWidget, *mut GtkWidget)> {
+    let scroll = s.panes.rebind_extra_vte(spec.target_vte, spec.vte, spec.pid)?;
+    let host = (!spec.host.is_empty()).then_some(spec.host.as_str());
+    s.pane_registry.remove_by_vte(spec.target_vte);
+    register_split_pane(s, spec.vte, scroll, spec.pid, String::new(), host);
+    s.focus_pane(spec.vte);
+    Some((spec.target_vte, scroll))
+}
+
+fn replace_session_pane(app: &mut AppState, sid: usize, spec: ReplaceSpec) -> Option<(*mut GtkWidget, *mut GtkWidget)> {
+    let s = app.sessions.iter_mut().find(|s| s.id == sid)?;
+    let is_extra = !spec.target_vte.is_null() && spec.target_vte != s.vte && s.panes.contains_vte(spec.target_vte);
+    let reset_vte = if is_extra { spec.target_vte } else { s.vte };
+    if let Some(pane) = s.pane_registry.by_vte(reset_vte) {
+        app.remote_telemetry.reset_session(pane.probe_id);
+    }
+    let pair = if is_extra {
+        replace_extra_pane(s, &spec)?
+    } else {
+        (reset_replaced_session(s, spec.vte, spec.pid, spec.title, &spec.host), s.scroll_wrap)
+    };
+    crate::sync_input::rebuild_vte_set(app);
+    Some(pair)
+}
+
+fn replace_terminal(sid: usize, spec: ReplaceSpec) {
+    let new_vte = spec.vte;
+    let swapped = app_state::with_app_mut(|app| replace_session_pane(app, sid, spec)).flatten();
     if let Some((old_vte, scroll_wrap)) = swapped {
-        swap_vte_child(old_vte, scroll_wrap, vte);
+        swap_vte_child(old_vte, scroll_wrap, new_vte);
     }
 }
 

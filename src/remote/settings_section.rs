@@ -41,6 +41,9 @@ extern "C" {
     fn gtk_widget_set_halign(widget: *mut GtkWidget, align: c_int);
     fn gtk_widget_set_valign(widget: *mut GtkWidget, align: c_int);
     fn gtk_widget_set_sensitive(widget: *mut GtkWidget, sensitive: c_int);
+    fn gtk_widget_get_toplevel(widget: *mut GtkWidget) -> *mut GtkWidget;
+    fn gtk_widget_is_toplevel(widget: *mut GtkWidget) -> c_int;
+    fn gtk_widget_destroy(widget: *mut GtkWidget);
 }
 
 struct RemoteSectionState {
@@ -287,9 +290,22 @@ extern "C" fn on_widget_changed(_w: *mut GtkWidget, data: *mut c_void) {
     }
 }
 
-extern "C" fn on_qr_btn_clicked(_btn: *mut GtkWidget, _data: *mut c_void) {
-    let menu = app_state::with_app(|app| app.remote_menu.clone());
-    if let Some(m) = menu {
+fn close_settings_toplevel(widget: *mut GtkWidget, main_win: *mut GtkWidget) {
+    if widget.is_null() {
+        return;
+    }
+    unsafe {
+        let top = gtk_widget_get_toplevel(widget);
+        if !top.is_null() && top != main_win && gtk_widget_is_toplevel(top) != 0 {
+            gtk_widget_destroy(top);
+        }
+    }
+}
+
+extern "C" fn on_qr_btn_clicked(btn: *mut GtkWidget, _data: *mut c_void) {
+    let ctx = app_state::with_app(|app| (app.win, app.remote_menu.clone()));
+    if let Some((main_win, m)) = ctx {
+        close_settings_toplevel(btn, main_win);
         m.open_popover();
     }
 }

@@ -9,6 +9,7 @@ const EXE_AGENTS: &[(&str, &str)] = &[
     ("codex", "Codex"), ("codex-cli", "Codex"), ("codex_cli", "Codex"), ("dsh", "DSH"),
     ("kimi", "Kimi"), ("kimi-cli", "Kimi"), ("kimi_cli", "Kimi"),
     ("claude", "Claude"), ("claude-code", "Claude"), ("claude_code", "Claude"),
+    ("gemini", "Gemini"), ("gemini-cli", "Gemini"),
 ];
 
 const INSTALL_PATTERNS: &[(&str, &str)] = &[
@@ -16,6 +17,7 @@ const INSTALL_PATTERNS: &[(&str, &str)] = &[
     ("/antigravity-cli/", "AGY"), ("/antigravity/", "AGY"), ("@openai/codex", "Codex"), ("/.codex/", "Codex"),
     ("@anthropic-ai/claude-code", "Claude"), ("/claude/versions/", "Claude"), ("/.claude/local/", "Claude"),
     ("/.kimi-code/", "Kimi"), ("/kimi-cli/", "Kimi"), ("/deepseek-cli/", "DeepSeek"),
+    ("@google/gemini-cli", "Gemini"),
 ];
 
 pub fn classify_agent_program(raw: &str) -> Option<&'static str> {
@@ -236,6 +238,15 @@ mod tests {
         assert_eq!(detect_argv_agent(&args(&["python3", "-u", "/home/u/.kimi-code/bin/kimi"])), Some("Kimi"));
         assert_eq!(detect_argv_agent(&args(&["python3", "-m", "deepseek_cli"])), Some("DeepSeek"));
         assert_eq!(detect_argv_agent(&args(&["npx", "-y", "@anthropic-ai/claude-code@latest"])), Some("Claude"));
+    }
+
+    #[test]
+    fn detects_gemini_cli_binary_and_package_paths() {
+        let bin = args(&["gemini"]);
+        let pkg = args(&["node", "/usr/lib/node_modules/@google/gemini-cli/dist/index.js"]);
+        assert_eq!(detect_argv_agent(&bin), Some("Gemini"));
+        assert_eq!(detect_argv_agent(&pkg), Some("Gemini"));
+        assert_eq!(detect_title_agent("Gemini · cli"), Some("Gemini"));
     }
 
     #[test]
