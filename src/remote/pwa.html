@@ -58,6 +58,19 @@ main{flex:1 1 auto;width:100%;max-width:780px;margin:0 auto;padding:16px}
 .pane-state-line{display:flex;align-items:center;gap:6px;min-width:0}
 .agent-name{font-weight:600;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .state-word{font-weight:500;white-space:nowrap}
+.art-strip{display:flex;gap:8px;overflow-x:auto;padding:8px 0 4px}
+.art-card{flex:0 0 auto;width:120px;background:var(--elev);border:1px solid var(--border);border-radius:10px;padding:6px;cursor:pointer;display:flex;flex-direction:column;gap:5px;transition:border-color var(--t-fast)}
+.art-card:hover{border-color:var(--border-strong)}
+.art-thumb{width:100%;height:74px;border-radius:6px;object-fit:cover;background:var(--term);display:flex;align-items:center;justify-content:center;color:var(--muted);font:600 12px/1 ui-monospace,monospace}
+.art-name{font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.art-meta{font-size:11px;color:var(--muted)}
+.cam-bar{margin-top:8px;padding:10px;border-radius:12px;background:var(--elev);border:1px solid var(--border);display:flex;flex-direction:column;gap:8px}
+.cam-prev{width:54px;height:54px;border-radius:8px;object-fit:cover;background:var(--term);border:1px solid var(--border);flex:0 0 auto}
+.cam-chips{display:flex;flex-wrap:wrap;gap:6px}
+.lightbox{position:fixed;inset:0;z-index:50;background:rgba(9,9,11,0.94);display:flex;flex-direction:column;padding:14px;gap:12px}
+.lightbox-body{flex:1 1 auto;min-height:0;display:flex;align-items:center;justify-content:center;overflow:auto}
+.lightbox-body img{max-width:100%;max-height:100%;border-radius:8px;object-fit:contain}
+.lightbox-body pre{width:100%;max-height:100%;overflow:auto;background:var(--term);color:var(--term-fg);padding:12px;border-radius:10px;font:12px/1.45 ui-monospace,monospace;white-space:pre-wrap;margin:0}
 .state-word.waiting{color:var(--amber)}.state-word.working{color:var(--blue)}.state-word.done{color:var(--green)}.state-word.error{color:var(--red)}.state-word.idle{color:var(--muted)}
 .pane-title{margin-top:4px;font-size:16px;font-weight:600;letter-spacing:-0.015em;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .meta{margin-top:4px;font-size:13px;color:var(--fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -167,11 +180,13 @@ button.icon-btn:hover{background:var(--elev);color:var(--fg)}
           <div id="paneMeta" class="meta"></div>
         </div>
         <div class="row" style="flex:0 0 auto">
+          <button id="paneArtBtn" class="ghost" onclick="togglePaneArtifacts()">Artifacts</button>
           <button id="paneDiffBtn" class="ghost" onclick="loadPaneDiff()">Diff</button>
           <button id="paneUndoCpBtn" class="ghost" onclick="undoPaneCp()">Undo CP</button>
         </div>
       </div>
       <div id="paneCpMsg" class="meta" style="margin-top:6px"></div>
+      <div id="paneArtifactsStrip" class="art-strip hide"></div>
       <pre id="paneDiffPre" class="tail-box hide" style="max-height:200px"></pre>
       <div id="approvalBar" class="row hide" style="margin-top:12px;flex-wrap:wrap">
         <button class="amber" onclick="approve('yes')">Approve</button>
@@ -190,6 +205,24 @@ button.icon-btn:hover{background:var(--elev);color:var(--fg)}
         <button onclick="sendKey('2')">2</button>
         <button onclick="sendKey('3')">3</button>
       </div>
+      <div id="cameraActionBar" class="cam-bar hide">
+        <div class="row-between">
+          <div class="row" style="min-width:0">
+            <img id="camPreviewImg" class="cam-prev" alt="preview">
+            <div style="min-width:0">
+              <div id="camFileName" class="art-name"></div>
+              <div id="camFileMeta" class="art-meta"></div>
+            </div>
+          </div>
+          <button class="ghost" type="button" onclick="clearPendingUpload()">Cancel</button>
+        </div>
+        <div class="cam-chips">
+          <button class="amber" type="button" onclick="submitPendingUpload('fix')">Fix error</button>
+          <button class="ghost" type="button" onclick="submitPendingUpload('sketch')">Build sketch</button>
+          <button class="ghost" type="button" onclick="submitPendingUpload('explain')">Explain / OCR</button>
+          <button class="ghost" type="button" onclick="submitPendingUpload('path')">Path only</button>
+        </div>
+      </div>
       <div class="row" style="margin-top:4px">
         <input id="fileUploadInput" type="file" class="hide" onchange="uploadPickedFile(this)">
         <input id="cameraUploadInput" type="file" accept="image/*" capture="environment" class="hide" onchange="uploadPickedFile(this)">
@@ -202,11 +235,22 @@ button.icon-btn:hover{background:var(--elev);color:var(--fg)}
     </div>
   </section>
 </main>
+<div id="artLightbox" class="lightbox hide" onclick="if(event.target===this)closeLightbox()">
+  <div class="row-between">
+    <div style="min-width:0"><div id="lbTitle" class="art-name" style="font-size:15px"></div><div id="lbMeta" class="art-meta"></div></div>
+    <button class="ghost" type="button" onclick="closeLightbox()">Close</button>
+  </div>
+  <div id="lbBody" class="lightbox-body"></div>
+  <div class="row">
+    <a id="lbDownload" class="primary" style="flex:1;text-align:center;text-decoration:none;padding:10px 14px;border-radius:10px;font-weight:600" download>Download</a>
+    <button id="lbShareBtn" class="ghost hide" type="button" style="flex:1" onclick="shareActiveArtifact()">Share</button>
+  </div>
+</div>
 <script>
-let es=null,statusData=null,activePaneId=null,lastEventId=0,sortMode='recent',searchQuery='';
+let es=null,statusData=null,activePaneId=null,lastEventId=0,sortMode='recent',searchQuery='',paneArtifacts=[],activeArtifact=null,pendingFile=null,pendingPreviewUrl=null;
 const hostsKey='akhterm_hosts_v2';
 const $=id=>document.getElementById(id);
-function esc(s){return String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function fmtElapsed(sec){
   if(sec==null||sec<0)return '';
   if(sec<60)return sec+'s';
@@ -287,7 +331,7 @@ function saveHostProfile(h){
 function renderHostSwitcher(){
   const sel=$('hostSwitcher');if(!sel)return;
   const hosts=loadHosts();
-  sel.onchange=()=>{const v=sel.value;if(v&&v!==location.origin)location.href=v;};
+  sel.onchange=()=>{const v=sel.value;if(!v||v===location.origin)return;try{const u=new URL(v);if(u.protocol==='http:'||u.protocol==='https:')location.href=u.href;}catch(_){}};
   sel.innerHTML='<option value="'+esc(location.origin)+'">'+esc(location.host||'Local')+'</option>'
     +hosts.filter(h=>h.baseUrl!==location.origin).map(h=>'<option value="'+esc(h.baseUrl)+'">'+esc(h.hostName||h.baseUrl)+'</option>').join('');
 }
@@ -308,7 +352,7 @@ function startStream(){
   es.addEventListener('alert',e=>{track(e);const a=JSON.parse(e.data);if(a.should_notify&&typeof Notification!=='undefined'&&Notification.permission==='granted')new Notification(a.title,{body:a.body});});
 }
 function renderPaneCard(p,stateWords,dotCls){
-  const st=p.state||'idle';
+  const st=['waiting','working','done','error','idle'].includes(p.state)?p.state:'idle';
   const parts=[p.repo_name,p.branch_badge,p.is_worktree?'worktree':'',p.ssh_host?('ssh:'+p.ssh_host):'',p.context_badge].filter(Boolean);
   const prev=(p.preview_lines||[]).slice(-3).map(esc).join('\n');
   const el=st==='working'?(fmtElapsed(p.elapsed_secs)||fmtLastAct(p.last_activity_unix)):(fmtLastAct(p.last_activity_unix)||fmtElapsed(p.elapsed_secs));
@@ -382,11 +426,86 @@ async function undoPaneCp(){
   catch(e){$('paneCpMsg').textContent=String(e.message||e);}
 }
 async function openPane(id){
-  activePaneId=id;startStream();renderPaneHeader();
-  $('paneDiffPre').classList.add('hide');$('paneCpMsg').textContent='';
+  activePaneId=id;clearPendingUpload();closeLightbox();startStream();renderPaneHeader();
+  $('paneDiffPre').classList.add('hide');$('paneArtifactsStrip').classList.add('hide');$('paneCpMsg').textContent='';
   try{const t=await api('/api/v1/panes/'+encodeURIComponent(id)+'/tail?lines=120');renderTail(t);}catch(_){}
+  loadPaneArtifacts(false);
 }
-function closePane(){activePaneId=null;startStream();}
+function closePane(){activePaneId=null;clearPendingUpload();closeLightbox();startStream();}
+function fmtBytes(n){if(!n||n<1024)return (n||0)+' B';if(n<1048576)return Math.round(n/1024)+' KB';return (n/1048576).toFixed(1)+' MB';}
+async function loadPaneArtifacts(showStrip){
+  if(!activePaneId)return;
+  try{
+    const r=await api('/api/v2/panes/'+encodeURIComponent(activePaneId)+'/artifacts');
+    paneArtifacts=r.artifacts||[];
+    $('paneArtBtn').textContent=paneArtifacts.length?('Artifacts ('+paneArtifacts.length+')'):'Artifacts';
+    renderArtifactsStrip();
+    if(showStrip)$('paneArtifactsStrip').classList.remove('hide');
+  }catch(e){if(showStrip)$('paneCpMsg').textContent=String(e.message||e);}
+}
+function togglePaneArtifacts(){
+  const box=$('paneArtifactsStrip');
+  if(!box.classList.contains('hide')){box.classList.add('hide');return;}
+  loadPaneArtifacts(true);
+}
+function renderArtifactsStrip(){
+  const box=$('paneArtifactsStrip');if(!box)return;
+  if(!paneArtifacts.length){box.innerHTML='<div class="meta">No recent artifacts found for this pane yet.</div>';return;}
+  box.innerHTML=paneArtifacts.map((a,i)=>{
+    const url='/api/v2/panes/'+encodeURIComponent(activePaneId)+'/artifacts/'+encodeURIComponent(a.id);
+    const ext=(a.name.split('.').pop()||'FILE').toUpperCase().slice(0,5);
+    const thumb=a.is_image?'<img class="art-thumb" loading="lazy" src="'+url+'" alt="">':'<div class="art-thumb">'+esc(ext)+'</div>';
+    return '<div class="art-card" onclick="openArtifact('+i+')">'+thumb
+      +'<div class="art-name" title="'+esc(a.rel_path||a.name)+'">'+esc(a.name)+'</div>'
+      +'<div class="art-meta">'+esc(fmtBytes(a.bytes)+' · '+a.source)+'</div></div>';
+  }).join('');
+}
+async function openArtifact(idx){
+  const a=paneArtifacts[idx];if(!a||!activePaneId)return;
+  activeArtifact=a;
+  const url='/api/v2/panes/'+encodeURIComponent(activePaneId)+'/artifacts/'+encodeURIComponent(a.id);
+  $('lbTitle').textContent=a.name;
+  $('lbMeta').textContent=fmtBytes(a.bytes)+' · '+(a.mime||'').split(';')[0]+' · '+(a.rel_path||a.name);
+  const dl=$('lbDownload');dl.href=url;dl.download=a.name;
+  $('lbShareBtn').classList.toggle('hide',!(navigator.share&&navigator.canShare));
+  const body=$('lbBody');
+  if(a.is_image){body.innerHTML='<img src="'+url+'" alt="">';}
+  else if(/^(text\/|application\/json)/.test(a.mime||'')){
+    body.innerHTML='<pre>Loading...</pre>';
+    try{
+      const r=await fetch(url);
+      if(r.status===401){closeLightbox();showPair();return;}
+      if(!r.ok)throw new Error('HTTP '+r.status);
+      const reader=r.body?.getReader();
+      let txt='',total=0,trunc=false;
+      if(reader){
+        const dec=new TextDecoder();
+        while(true){
+          const {done,value}=await reader.read();if(done)break;
+          total+=value.byteLength;
+          txt+=dec.decode(value.subarray(0,Math.max(0,65536-(total-value.byteLength))),{stream:true});
+          if(total>=65536){trunc=true;reader.cancel().catch(()=>{});break;}
+        }
+        txt+=dec.decode();
+      }else{txt=(await r.text()).slice(0,65536);}
+      body.innerHTML='<pre>'+(trunc?'[Preview truncated to 64 KB]\n\n':'')+esc(txt)+'</pre>';
+    }catch(e){body.innerHTML='<pre>'+esc(String(e))+'</pre>';}
+  }else{body.innerHTML='<div class="meta">Tap Download or Share to open this file.</div>';}
+  $('artLightbox').classList.remove('hide');
+}
+function closeLightbox(){$('artLightbox')?.classList.add('hide');activeArtifact=null;}
+async function shareActiveArtifact(){
+  if(!activeArtifact||!activePaneId||!navigator.share)return;
+  try{
+    const url='/api/v2/panes/'+encodeURIComponent(activePaneId)+'/artifacts/'+encodeURIComponent(activeArtifact.id);
+    const r=await fetch(url);
+    if(r.status===401){closeLightbox();showPair();return;}
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    const blob=await r.blob();
+    const f=new File([blob],activeArtifact.name,{type:(activeArtifact.mime||'application/octet-stream').split(';')[0]});
+    if(navigator.canShare({files:[f]}))await navigator.share({title:activeArtifact.name,files:[f]});
+  }catch(_){}
+}
 function renderPaneHeader(){
   if(!activePaneId||!statusData)return;
   const p=(statusData.panes||[]).find(x=>x.pane_id===activePaneId);if(!p)return;
@@ -402,20 +521,55 @@ async function approve(action){if(activePaneId)await approveId(activePaneId,acti
 async function approveId(id,action){await api('/api/v1/panes/'+encodeURIComponent(id)+'/approve',{action});}
 async function sendKey(key){if(activePaneId)await api('/api/v1/panes/'+encodeURIComponent(activePaneId)+'/key',{key});}
 async function sendPrompt(){
-  const inp=$('promptInput'),text=inp.value;if(!activePaneId||!text.trim())return;
+  const inp=$('promptInput'),text=inp.value;if(!activePaneId)return;
+  if(pendingFile&&text.trim()){const p=text.trim();inp.value='';await uploadFileNow(pendingFile,p,true);return;}
+  if(!text.trim())return;
   inp.value='';await api('/api/v1/panes/'+encodeURIComponent(activePaneId)+'/send',{text,enter:true});
 }
-async function uploadPickedFile(input){
+function clearPendingUpload(){
+  pendingFile=null;
+  if(pendingPreviewUrl){URL.revokeObjectURL(pendingPreviewUrl);pendingPreviewUrl=null;}
+  $('cameraActionBar')?.classList.add('hide');
+}
+function uploadPickedFile(input){
   const file=input?.files?.[0];if(!file||!activePaneId)return;
   input.value='';
   if(file.size>25*1024*1024){$('paneCpMsg').textContent='File exceeds 25 MB limit';return;}
+  const isImg=(file.type||'').startsWith('image/')||/\.(png|jpe?g|webp|gif)$/i.test(file.name);
+  if(isImg){
+    clearPendingUpload();
+    pendingFile=file;
+    pendingPreviewUrl=URL.createObjectURL(file);
+    $('camPreviewImg').src=pendingPreviewUrl;
+    $('camFileName').textContent=file.name;
+    $('camFileMeta').textContent=fmtBytes(file.size)+' · choose action or type prompt below';
+    $('cameraActionBar').classList.remove('hide');
+    return;
+  }
+  uploadFileNow(file,null,false);
+}
+function submitPendingUpload(kind){
+  if(!pendingFile)return;
+  const f=pendingFile;
+  const prompts={
+    fix:'Inspect the attached error screenshot/photo, find the root cause in this project, and fix it.',
+    sketch:'Implement the UI or architecture shown in the attached sketch/photo following this project conventions.',
+    explain:'Analyze the attached image (text, diagram, or chart) and provide a concise structured breakdown.',
+    path:null,
+  };
+  uploadFileNow(f,prompts[kind]||null,kind!=='path');
+}
+async function uploadFileNow(file,prompt,enter){
+  if(!file||!activePaneId)return;
   $('paneCpMsg').textContent='Uploading '+file.name+'...';
   try{
-    const url='/api/v2/panes/'+encodeURIComponent(activePaneId)+'/upload?filename='+encodeURIComponent(file.name)+'&insert=1';
+    let url='/api/v2/panes/'+encodeURIComponent(activePaneId)+'/upload?filename='+encodeURIComponent(file.name)+'&insert=1&enter='+(enter?'1':'0');
+    if(prompt)url+='&prompt='+encodeURIComponent(prompt);
     const r=await fetch(url,{method:'POST',headers:{'Content-Type':file.type||'application/octet-stream'},body:file});
     if(r.status===401){showPair();return;}
     const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
-    $('paneCpMsg').textContent='Uploaded '+(j.filename||file.name)+' -> '+j.path;
+    clearPendingUpload();
+    $('paneCpMsg').textContent=(j.prompt_sent?'Sent with prompt: ':'Uploaded ')+(j.filename||file.name)+' -> '+j.path;
     const t=await api('/api/v1/panes/'+encodeURIComponent(activePaneId)+'/tail?lines=120');renderTail(t);
   }catch(e){$('paneCpMsg').textContent='Upload failed: '+String(e.message||e);}
 }

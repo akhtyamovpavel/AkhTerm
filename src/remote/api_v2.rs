@@ -1,5 +1,7 @@
 //! Remote API v2: Last-Event-ID SSE, scoped tokens, devices, and request routing.
 
+#[path = "api_v2_artifacts.rs"]
+mod artifacts;
 #[path = "api_v2_cp.rs"]
 mod cp;
 #[path = "api_v2_dispatch.rs"]
@@ -13,9 +15,13 @@ mod upload;
 #[cfg(test)]
 #[path = "api_v2_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "api_v2_artifacts_tests.rs"]
+mod artifacts_tests;
 
 #[cfg(test)]
 pub use git::collect_redacted_git_diff;
+pub use artifacts::fs_guard::safe_disposition_name;
 pub use handlers::dispatch_v2_bridge;
 
 use crate::remote::auth::{PairedDevice, RemoteAuthStore, TokenScope};
@@ -33,13 +39,14 @@ pub enum V2BridgeRequest {
     PaneDiff { pane_id: String },
     PaneCheckpoints { pane_id: String },
     UndoCheckpoint { pane_id: String },
-    PaneUpload { pane_id: String, filename: String, data: Vec<u8>, insert: bool, enter: bool },
+    PaneUpload { pane_id: String, filename: String, data: Vec<u8>, insert: bool, enter: bool, prompt: Option<String> },
+    PaneArtifact { pane_id: String, artifact_id: Option<String> },
     PolicyStatus,
     PolicyOverride { pane_id: String, secs: u64 },
 }
 
 pub(crate) fn capability_list() -> Vec<JsonVal> {
-    ["sse_replay", "token_scopes", "tailscale_qr", "dispatch", "broadcast", "pane_diff", "checkpoints", "policy_hypervisor", "pane_upload"]
+    ["sse_replay", "token_scopes", "tailscale_qr", "dispatch", "broadcast", "pane_diff", "checkpoints", "policy_hypervisor", "pane_upload", "pane_artifacts", "camera_actions"]
         .iter().map(|s| JsonVal::Str((*s).into())).collect()
 }
 
@@ -118,6 +125,10 @@ fn parse_v2_pane_route(req: &HttpRequest, rest: &str) -> Result<RemoteBridgeRequ
         ("GET", "checkpoints") => V2BridgeRequest::PaneCheckpoints { pane_id: pid.into() },
         ("POST", "checkpoints/undo") => V2BridgeRequest::UndoCheckpoint { pane_id: pid.into() },
         ("POST", "upload") => upload::parse_v2_upload(req, pid)?,
+        ("GET", "artifacts") => V2BridgeRequest::PaneArtifact { pane_id: pid.into(), artifact_id: None },
+        ("GET", sub) if sub.starts_with("artifacts/") => V2BridgeRequest::PaneArtifact {
+            pane_id: pid.into(), artifact_id: Some(sub["artifacts/".len()..].into()),
+        },
         _ => return Err(HttpResponse::error(404, "Not Found", "unknown v2 pane action")),
     };
     Ok(RemoteBridgeRequest::V2(v2))

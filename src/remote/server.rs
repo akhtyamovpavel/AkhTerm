@@ -25,10 +25,10 @@ extern "C" {
     fn poll(fds: *mut PollFd, nfds: c_ulong, timeout: c_int) -> c_int;
 }
 
-use crate::remote::auth::{local_hostname, preferred_qr_host, PairedDevice, RemoteAuthStore, PAIRING_TTL_SECS};
+use crate::remote::auth::{local_hostname, preferred_qr_host, PairedDevice, RemoteAuthStore, TokenScope, PAIRING_TTL_SECS};
 use crate::remote::http::{
-    read_http_request, route_request, HttpResponse, RemoteBridgeRequest, RemoteBridgeResponse,
-    RouteOutcome,
+    extract_token, origin_matches_host, read_http_request_with_guard, route_request, HttpResponse,
+    RemoteBridgeRequest, RemoteBridgeResponse, RouteOutcome,
 };
 use crate::remote::protocol::{build_qr_pair_url, encode_status_json};
 use crate::remote::sse::SseHub;
@@ -267,15 +267,27 @@ fn attach_sse_client(
     let _ = ctx.sse.add_client_with_replay(stream, device_id, pane_id, last_event_id, snap.as_deref());
 }
 
+fn is_authorized_upload(head: &crate::remote::http::HttpRequest, ctx: &WorkerCtx) -> bool {
+    if !origin_matches_host(head) { return false; }
+    let Some(tok) = extract_token(head) else { return false; };
+    let mut auth = ctx.auth.lock().unwrap_or_else(|e| e.into_inner());
+    auth.verify_token_scoped(&tok).is_some_and(|(_, scope)| scope >= TokenScope::Full)
+}
+
 fn handle_tcp_client(mut stream: TcpStream, ctx: &WorkerCtx) {
     let _ = stream.set_read_timeout(Some(HTTP_IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(HTTP_IO_TIMEOUT));
-    let req = match read_http_request(&stream) {
+    let req = match read_http_request_with_guard(&stream, |head| is_authorized_upload(head, ctx)) {
         Ok(r) => r,
         Err(resp) => { let _ = resp.write_to(&mut stream); return; }
     };
     match dispatch_client_http(&req, ctx) {
-        RouteOutcome::Response(resp) => { let _ = resp.write_to(&mut stream); }
+        RouteOutcome::Response(resp) => {
+            if resp.body.len() > 256 * 1024 {
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+            }
+            let _ = resp.write_to(&mut stream);
+        }
         RouteOutcome::SseSubscribe { device_id, pane_id, last_event_id } => {
             attach_sse_client(stream, device_id, pane_id, last_event_id, ctx);
         }

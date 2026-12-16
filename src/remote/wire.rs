@@ -504,20 +504,25 @@ fn handle_approve(pane_id: &str, action: ApproveAction) -> RemoteBridgeResponse 
     RemoteBridgeResponse::OkJson(format!("{{\"ok\":true,\"pane_id\":\"{pane_id}\",\"action\":\"{}\"}}", action.as_str()))
 }
 
+fn find_pane_vte(pane_id: &str) -> Option<*mut GtkWidget> {
+    let target = PaneId::new(parse_pane_id_num(pane_id)?);
+    app_state::with_app(|app| app.sessions.iter().find_map(|s| s.pane_registry.get(target).map(|p| p.vte))).flatten()
+}
+
 extern "C" fn on_delayed_enter(data: *mut c_void) -> c_int {
     if !data.is_null() {
         let raw_id = unsafe { *Box::from_raw(data.cast::<u64>()) };
-        if let Ok((vte, _)) = find_pane_vte_and_kind(&raw_id.to_string()) {
+        if let Some(vte) = find_pane_vte(&raw_id.to_string()) {
             feed_bytes(vte, b"\r");
         }
     }
     0
 }
 
-fn schedule_delayed_enter(pane_id: &str, vte: *mut GtkWidget) {
+pub(crate) fn schedule_delayed_enter(pane_id: &str, vte: *mut GtkWidget) {
     if let Some(raw_id) = parse_pane_id_num(pane_id) {
         let boxed = Box::into_raw(Box::new(raw_id)).cast::<c_void>();
-        unsafe { g_timeout_add(80, on_delayed_enter, boxed) };
+        unsafe { g_timeout_add(120, on_delayed_enter, boxed) };
     } else {
         feed_bytes(vte, b"\r");
     }

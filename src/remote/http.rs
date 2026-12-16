@@ -1,13 +1,18 @@
 //! Zero-dependency HTTP/1.1 parser, security guards, and Remote API v1 router.
 
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+#[path = "http_io.rs"]
+mod body_io;
+#[path = "http_types.rs"]
+mod bridge_types;
+pub use body_io::read_http_request_guarded as read_http_request_with_guard;
+pub use bridge_types::{RemoteBridgeRequest, RemoteBridgeResponse};
+
+use std::io::{self, Write};
 use std::time::Instant;
 
 use crate::remote::auth::{PairError, RemoteAuthStore};
 use crate::remote::protocol::{
-    encode_error_json, encode_status_json, encode_tail_json, ApproveAction, PaneTailResponse,
-    RemoteKey, RemoteStatusResponse, API_VERSION, DEFAULT_TAIL_LINES, MAX_SEND_BYTES,
+    encode_error_json, ApproveAction, RemoteKey, API_VERSION, DEFAULT_TAIL_LINES, MAX_SEND_BYTES,
     MAX_TAIL_LINES,
 };
 use crate::remote::pwa::{PWA_INDEX_HTML, PWA_MANIFEST_JSON};
@@ -15,8 +20,6 @@ use crate::sys::json_lite::{format_compact, parse_json, JsonVal};
 
 pub const MAX_BODY_BYTES: usize = 32 * 1024;
 pub const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
-const MAX_HEADERS: usize = 48;
-const MAX_HEADER_LINE: usize = 8 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct HttpRequest {
@@ -63,10 +66,11 @@ impl HttpResponse {
     }
 
     pub fn static_asset(content_type: &'static str, body: &str) -> Self {
-        Self {
-            status: 200, reason: "OK", content_type,
-            extra_headers: vec!["Cache-Control: no-cache".into()], body: body.as_bytes().to_vec(),
-        }
+        Self { status: 200, reason: "OK", content_type, extra_headers: bridge_types::static_asset_headers(), body: body.as_bytes().to_vec() }
+    }
+
+    pub fn binary_artifact(content_type: &'static str, filename: &str, body: Vec<u8>) -> Self {
+        Self { status: 200, reason: "OK", content_type, extra_headers: bridge_types::binary_artifact_headers(content_type, filename), body }
     }
 
     pub fn write_to(&self, stream: &mut impl Write) -> io::Result<()> {
@@ -90,26 +94,6 @@ fn format_response_head(resp: &HttpResponse) -> String {
     head
 }
 
-#[derive(Clone, Debug)]
-pub enum RemoteBridgeRequest {
-    Status,
-    Tail { pane_id: String, lines: usize },
-    Approve { pane_id: String, action: ApproveAction },
-    Send { pane_id: String, text: String, enter: bool },
-    Key { pane_id: String, key: RemoteKey },
-    Focus { pane_id: String },
-    V2(crate::remote_api_v2::V2BridgeRequest),
-}
-
-#[derive(Clone, Debug)]
-pub enum RemoteBridgeResponse {
-    Status(RemoteStatusResponse),
-    Tail(PaneTailResponse),
-    OkJson(String),
-    NotFound(String),
-    Error(String),
-}
-
 pub enum RouteOutcome {
     Response(HttpResponse),
     SseSubscribe { device_id: String, pane_id: Option<String>, last_event_id: Option<u64> },
@@ -117,79 +101,6 @@ pub enum RouteOutcome {
 
 pub(crate) fn bad_req(msg: &str) -> HttpResponse {
     HttpResponse::error(400, "Bad Request", msg)
-}
-
-fn read_line_capped<R: BufRead>(reader: &mut R, out: &mut String, max: usize) -> io::Result<usize> {
-    reader.take(max as u64).read_line(out)
-}
-
-pub fn read_http_request(stream: &TcpStream) -> Result<HttpRequest, HttpResponse> {
-    let mut reader = BufReader::new(stream);
-    let mut req_line = String::new();
-    let n = read_line_capped(&mut reader, &mut req_line, MAX_HEADER_LINE).map_err(|_| bad_req("read error"))?;
-    if n == 0 {
-        return Err(bad_req("empty request"));
-    }
-    let (method, path, query) = parse_request_line(&req_line)?;
-    let headers = read_headers(&mut reader)?;
-    let max_body = body_limit_for(&method, &path);
-    if max_body > MAX_BODY_BYTES {
-        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
-    }
-    let body = read_body(&mut reader, &headers, max_body)?;
-    Ok(HttpRequest { method, path, query, headers, body })
-}
-
-fn body_limit_for(method: &str, path: &str) -> usize {
-    if method == "POST" && path.starts_with("/api/v2/panes/") && path.ends_with("/upload") {
-        MAX_UPLOAD_BYTES
-    } else {
-        MAX_BODY_BYTES
-    }
-}
-
-fn parse_request_line(line: &str) -> Result<(String, String, String), HttpResponse> {
-    let mut parts = line.trim().split_whitespace();
-    let method = parts.next().ok_or_else(|| bad_req("missing method"))?;
-    let target = parts.next().ok_or_else(|| bad_req("missing target"))?;
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    Ok((method.to_ascii_uppercase(), path.to_owned(), query.to_owned()))
-}
-
-fn read_headers<R: BufRead>(reader: &mut R) -> Result<Vec<(String, String)>, HttpResponse> {
-    let mut headers = Vec::new();
-    for _ in 0..MAX_HEADERS {
-        let mut line = String::new();
-        read_line_capped(reader, &mut line, MAX_HEADER_LINE).map_err(|_| bad_req("malformed headers"))?;
-        let trimmed = line.trim_end_matches(['\r', '\n']);
-        if trimmed.is_empty() {
-            return Ok(headers);
-        }
-        if let Some((k, v)) = trimmed.split_once(':') {
-            headers.push((k.trim().to_owned(), v.trim().to_owned()));
-        }
-    }
-    Err(HttpResponse::error(431, "Request Header Fields Too Large", "too many headers"))
-}
-
-fn content_length(headers: &[(String, String)]) -> usize {
-    headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
-        .and_then(|(_, v)| v.parse::<usize>().ok())
-        .unwrap_or(0)
-}
-
-fn read_body<R: BufRead>(reader: &mut R, headers: &[(String, String)], max_bytes: usize) -> Result<Vec<u8>, HttpResponse> {
-    let len = content_length(headers);
-    if len > max_bytes {
-        return Err(HttpResponse::error(413, "Payload Too Large", "request body exceeds limit"));
-    }
-    let mut body = vec![0u8; len];
-    if len > 0 {
-        reader.read_exact(&mut body).map_err(|_| bad_req("truncated request body"))?;
-    }
-    Ok(body)
 }
 
 pub fn origin_matches_host(req: &HttpRequest) -> bool {
@@ -326,13 +237,9 @@ fn route_bridge_api<F>(req: &HttpRequest, dispatch: F) -> HttpResponse
 where
     F: FnOnce(RemoteBridgeRequest) -> RemoteBridgeResponse,
 {
-    let bridge_req = match parse_bridge_request(req) { Ok(r) => r, Err(resp) => return resp };
-    match dispatch(bridge_req) {
-        RemoteBridgeResponse::Status(s) => HttpResponse::json(200, "OK", encode_status_json(&s)),
-        RemoteBridgeResponse::Tail(t) => HttpResponse::json(200, "OK", encode_tail_json(&t)),
-        RemoteBridgeResponse::OkJson(json) => HttpResponse::json(200, "OK", json),
-        RemoteBridgeResponse::NotFound(m) => HttpResponse::error(404, "Not Found", &m),
-        RemoteBridgeResponse::Error(m) => HttpResponse::error(500, "Internal Server Error", &m),
+    match parse_bridge_request(req) {
+        Ok(r) => bridge_types::bridge_resp_to_http(dispatch(r)),
+        Err(resp) => resp,
     }
 }
 

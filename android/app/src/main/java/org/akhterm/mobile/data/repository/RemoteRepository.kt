@@ -24,6 +24,7 @@ import org.akhterm.mobile.data.model.HealthResponse
 import org.akhterm.mobile.data.model.HealthV2Response
 import org.akhterm.mobile.data.model.PairResponse
 import org.akhterm.mobile.data.model.PairedCredentials
+import org.akhterm.mobile.data.model.PaneArtifactsResponse
 import org.akhterm.mobile.data.model.PaneDiffResponse
 import org.akhterm.mobile.data.model.PaneTailResponse
 import org.akhterm.mobile.data.model.RemoteJson
@@ -244,9 +245,20 @@ class RemoteRepository(
         bytes: ByteArray,
         insert: Boolean = true,
         enter: Boolean = false,
+        prompt: String? = null,
     ): Result<UploadFileResponse> {
         val creds = _credentials.value ?: return Result.failure(IllegalStateException("Not paired"))
-        return apiClient.uploadPaneFile(creds, paneId, fileName, mimeType, bytes, insert, enter)
+        return apiClient.uploadPaneFile(creds, paneId, fileName, mimeType, bytes, insert, enter, prompt)
+    }
+
+    suspend fun getPaneArtifacts(paneId: String): Result<PaneArtifactsResponse> {
+        val creds = _credentials.value ?: return Result.failure(IllegalStateException("Not paired"))
+        return apiClient.getPaneArtifacts(creds, paneId)
+    }
+
+    suspend fun downloadPaneArtifact(paneId: String, artifactId: String): Result<ByteArray> {
+        val creds = _credentials.value ?: return Result.failure(IllegalStateException("Not paired"))
+        return apiClient.downloadPaneArtifact(creds, paneId, artifactId)
     }
 
     fun openGlobalEventStream(listener: EventSourceListener): EventSource? {
