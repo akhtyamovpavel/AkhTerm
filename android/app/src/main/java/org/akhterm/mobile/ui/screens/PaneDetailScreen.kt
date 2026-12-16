@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.VerticalAlignBottom
@@ -92,6 +93,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.akhterm.mobile.R
 import org.akhterm.mobile.data.model.ApprovalAction
+import org.akhterm.mobile.data.model.PaneArtifactInfo
 import org.akhterm.mobile.data.model.PaneDiffResponse
 import org.akhterm.mobile.data.model.PaneState
 import org.akhterm.mobile.data.model.PaneTailResponse
@@ -106,8 +108,11 @@ import org.akhterm.mobile.ui.components.ZincCompactActionButton
 import org.akhterm.mobile.ui.components.tactileSurface
 import org.akhterm.mobile.ui.theme.LocalAkhTermColors
 import org.akhterm.mobile.ui.theme.TerminalMonoStyle
+import org.akhterm.mobile.ui.artifacts.ArtifactGallerySheet
 import org.akhterm.mobile.ui.upload.AttachmentHelper
+import org.akhterm.mobile.ui.upload.CameraActionSheet
 import org.akhterm.mobile.ui.upload.CameraCaptureTarget
+import org.akhterm.mobile.ui.upload.PendingMediaDraft
 import org.akhterm.mobile.ui.voice.VoicePromptController
 
 private data class KeyBarItem(
@@ -155,7 +160,14 @@ fun PaneDetailScreen(
     var overflowExpanded by remember { mutableStateOf(false) }
     var attachMenuExpanded by remember { mutableStateOf(false) }
     var isUploading by remember { mutableStateOf(false) }
-    var pendingCapture by remember { mutableStateOf<CameraCaptureTarget?>(null) }
+    var pendingCapturePath by rememberSaveable(paneId) { mutableStateOf<String?>(null) }
+    var pendingCaptureName by rememberSaveable(paneId) { mutableStateOf<String?>(null) }
+    var pendingMediaDraft by remember(paneId) { mutableStateOf<PendingMediaDraft?>(null) }
+    var voiceForDraft by rememberSaveable(paneId) { mutableStateOf(false) }
+    var draftVoiceAppend by remember(paneId) { mutableStateOf<String?>(null) }
+    var artifacts by remember(paneId) { mutableStateOf<List<PaneArtifactInfo>>(emptyList()) }
+    var artifactsLoading by remember(paneId) { mutableStateOf(false) }
+    var showArtifactsSheet by remember(paneId) { mutableStateOf(false) }
     var promptText by rememberSaveable(paneId) { mutableStateOf("") }
     var isSending by remember { mutableStateOf(false) }
 
@@ -164,12 +176,49 @@ fun PaneDetailScreen(
     val focusSentText = stringResource(R.string.pane_focus_sent)
     val cameraUnavailableText = stringResource(R.string.pane_camera_unavailable)
     val cameraDeniedText = stringResource(R.string.pane_camera_permission_denied)
+    val uploadFailedText = stringResource(R.string.pane_upload_failed)
+    val pickerUnavailableText = stringResource(R.string.pane_picker_unavailable)
 
     val speechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         val spoken = VoicePromptController.extractSpokenText(result.resultCode, result.data)
-        promptText = VoicePromptController.appendSpokenPrompt(promptText, spoken)
+        if (voiceForDraft) {
+            voiceForDraft = false
+            if (!spoken.isNullOrBlank()) draftVoiceAppend = spoken
+        } else {
+            promptText = VoicePromptController.appendSpokenPrompt(promptText, spoken)
+        }
+    }
+
+    fun launchVoiceInput(forDraft: Boolean) {
+        voiceForDraft = forDraft
+        val intent = VoicePromptController.buildSpeechIntent(voicePromptText)
+        try {
+            speechLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            voiceForDraft = false
+            scope.launch {
+                withContext(Dispatchers.Main) {
+                    snackbarHostState.showSnackbar(voiceUnavailableText)
+                }
+            }
+        }
+    }
+
+    suspend fun refreshArtifacts(reportErrors: Boolean = false) {
+        artifactsLoading = true
+        try {
+            repository.getPaneArtifacts(paneId)
+                .onSuccess { res -> artifacts = res.artifacts }
+                .onFailure { err ->
+                    if (reportErrors) {
+                        err.message?.let { snackbarHostState.showSnackbar(it) }
+                    }
+                }
+        } finally {
+            artifactsLoading = false
+        }
     }
 
     suspend fun fetchTailOnce() {
@@ -185,36 +234,73 @@ fun PaneDetailScreen(
             }
     }
 
-    fun uploadSelectedUri(uri: Uri, fallbackName: String, cleanupFile: java.io.File? = null) {
+    fun uploadPreparedDraft(draft: PendingMediaDraft, prompt: String?, enter: Boolean, restoreOnFailure: Boolean = true) {
         scope.launch {
             isUploading = true
+            var succeeded = false
             try {
-                val prepared = AttachmentHelper.readUriForUpload(context, uri, fallbackName)
-                    .getOrElse { err ->
-                        snackbarHostState.showSnackbar(err.message ?: "Upload failed")
-                        return@launch
-                    }
                 repository.uploadPaneFile(
                     paneId = paneId,
-                    fileName = prepared.fileName,
-                    mimeType = prepared.mimeType,
-                    bytes = prepared.bytes,
+                    fileName = draft.prepared.fileName,
+                    mimeType = draft.prepared.mimeType,
+                    bytes = draft.prepared.bytes,
                     insert = true,
-                    enter = false,
+                    enter = enter,
+                    prompt = prompt,
                 ).onSuccess { res ->
-                    val shownName = res.filename.ifBlank { prepared.fileName }
-                    val sizeLabel = AttachmentHelper.formatByteSize(res.bytes.takeIf { it > 0 } ?: prepared.bytes.size.toLong())
+                    succeeded = true
+                    val shownName = res.filename.ifBlank { draft.prepared.fileName }
+                    val sizeLabel = AttachmentHelper.formatByteSize(
+                        res.bytes.takeIf { it > 0 } ?: draft.prepared.bytes.size.toLong(),
+                    )
                     snackbarHostState.showSnackbar(
                         context.getString(R.string.pane_upload_ok, shownName, sizeLabel),
                     )
-                    delay(120L)
+                    delay(140L)
                     fetchTailOnce()
                 }.onFailure { err ->
-                    snackbarHostState.showSnackbar(err.message ?: "Upload failed")
+                    if (restoreOnFailure && pendingMediaDraft == null) {
+                        pendingMediaDraft = draft
+                    }
+                    snackbarHostState.showSnackbar(err.message ?: uploadFailedText)
                 }
             } finally {
-                cleanupFile?.delete()
+                if (succeeded || !restoreOnFailure) {
+                    draft.cleanupFile?.delete()
+                }
                 isUploading = false
+            }
+        }
+    }
+
+    fun handleSelectedUri(
+        uri: Uri,
+        fallbackName: String,
+        openActionSheetForImages: Boolean,
+        cleanupFile: java.io.File? = null,
+    ) {
+        scope.launch {
+            isUploading = true
+            val prepared = AttachmentHelper.readUriForUpload(context, uri, fallbackName)
+                .getOrElse { err ->
+                    cleanupFile?.delete()
+                    isUploading = false
+                    snackbarHostState.showSnackbar(err.message ?: uploadFailedText)
+                    return@launch
+                }
+            val isImage = prepared.mimeType?.startsWith("image/", ignoreCase = true) == true ||
+                prepared.fileName.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif")
+            if (openActionSheetForImages && isImage) {
+                isUploading = false
+                pendingMediaDraft?.cleanupFile?.delete()
+                pendingMediaDraft = PendingMediaDraft(prepared = prepared, cleanupFile = cleanupFile)
+            } else {
+                uploadPreparedDraft(
+                    PendingMediaDraft(prepared = prepared, cleanupFile = cleanupFile),
+                    prompt = null,
+                    enter = false,
+                    restoreOnFailure = false,
+                )
             }
         }
     }
@@ -222,23 +308,33 @@ fun PaneDetailScreen(
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture(),
     ) { saved ->
-        val target = pendingCapture
-        pendingCapture = null
-        if (saved && target != null) {
-            uploadSelectedUri(target.uri, target.fileName, cleanupFile = target.file)
+        val path = pendingCapturePath
+        val name = pendingCaptureName
+        pendingCapturePath = null
+        pendingCaptureName = null
+        val file = path?.let { java.io.File(it) }
+        if (saved && file != null && file.exists()) {
+            val uri = runCatching { AttachmentHelper.uriForCachedFile(context, file) }.getOrNull()
+            if (uri != null) {
+                handleSelectedUri(uri, name ?: file.name, openActionSheetForImages = true, cleanupFile = file)
+            } else {
+                file.delete()
+            }
         } else {
-            target?.file?.delete()
+            file?.delete()
         }
     }
 
     fun launchCameraCapture() {
         try {
             val target = AttachmentHelper.createCameraCaptureTarget(context)
-            pendingCapture = target
+            pendingCapturePath = target.file.absolutePath
+            pendingCaptureName = target.fileName
             cameraLauncher.launch(target.uri)
         } catch (_: Exception) {
-            pendingCapture?.file?.delete()
-            pendingCapture = null
+            pendingCapturePath?.let { java.io.File(it).delete() }
+            pendingCapturePath = null
+            pendingCaptureName = null
             scope.launch { snackbarHostState.showSnackbar(cameraUnavailableText) }
         }
     }
@@ -257,7 +353,7 @@ fun PaneDetailScreen(
         contract = ActivityResultContracts.GetContent(),
     ) { uri ->
         if (uri != null) {
-            uploadSelectedUri(uri, fallbackName = "image.jpg")
+            handleSelectedUri(uri, fallbackName = "image.jpg", openActionSheetForImages = true)
         }
     }
 
@@ -265,12 +361,13 @@ fun PaneDetailScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            uploadSelectedUri(uri, fallbackName = "upload.bin")
+            handleSelectedUri(uri, fallbackName = "upload.bin", openActionSheetForImages = true)
         }
     }
 
     LaunchedEffect(paneId) {
         fetchTailOnce()
+        refreshArtifacts()
     }
 
     DisposableEffect(paneId) {
@@ -312,6 +409,12 @@ fun PaneDetailScreen(
     }
     val currentState = tail?.state ?: summary?.state ?: PaneState.IDLE
     val currentSnippet = tail?.approvalSnippet ?: summary?.approvalSnippet
+
+    LaunchedEffect(paneId, currentState) {
+        if (currentState == PaneState.DONE || currentState == PaneState.WAITING) {
+            refreshArtifacts()
+        }
+    }
 
     LaunchedEffect(tail?.seq, displayItems.size, autoScroll) {
         if (autoScroll && displayItems.isNotEmpty()) {
@@ -426,6 +529,34 @@ fun PaneDetailScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
+                        Box {
+                            TopBarActionButton(
+                                icon = Icons.Rounded.PhotoLibrary,
+                                contentDescription = stringResource(R.string.pane_artifacts),
+                                onClick = {
+                                    showArtifactsSheet = true
+                                    scope.launch { refreshArtifacts(reportErrors = true) }
+                                },
+                                active = artifacts.isNotEmpty(),
+                            )
+                            if (artifacts.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 2.dp, end = 2.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(colors.working)
+                                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = if (artifacts.size > 99) "99+" else artifacts.size.toString(),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = Color(0xFF0A0A0C),
+                                    )
+                                }
+                            }
+                        }
                         TopBarActionButton(
                             icon = Icons.AutoMirrored.Rounded.WrapText,
                             contentDescription = stringResource(
@@ -866,6 +997,7 @@ fun PaneDetailScreen(
                             onClick = {
                                 attachMenuExpanded = false
                                 runCatching { imagePickerLauncher.launch("image/*") }
+                                    .onFailure { scope.launch { snackbarHostState.showSnackbar(pickerUnavailableText) } }
                             },
                         )
                         DropdownMenuItem(
@@ -886,6 +1018,7 @@ fun PaneDetailScreen(
                             onClick = {
                                 attachMenuExpanded = false
                                 runCatching { filePickerLauncher.launch(arrayOf("*/*")) }
+                                    .onFailure { scope.launch { snackbarHostState.showSnackbar(pickerUnavailableText) } }
                             },
                         )
                     }
@@ -921,18 +1054,7 @@ fun PaneDetailScreen(
                 TopBarActionButton(
                     icon = Icons.Rounded.Mic,
                     contentDescription = stringResource(R.string.pane_voice_input),
-                    onClick = {
-                        val intent = VoicePromptController.buildSpeechIntent(voicePromptText)
-                        try {
-                            speechLauncher.launch(intent)
-                        } catch (_: ActivityNotFoundException) {
-                            scope.launch {
-                                withContext(Dispatchers.Main) {
-                                    snackbarHostState.showSnackbar(voiceUnavailableText)
-                                }
-                            }
-                        }
-                    },
+                    onClick = { launchVoiceInput(forDraft = false) },
                 )
 
                 Box(
@@ -1023,6 +1145,34 @@ fun PaneDetailScreen(
                     )
                 }
             },
+        )
+    }
+
+    pendingMediaDraft?.let { draft ->
+        CameraActionSheet(
+            draft = draft,
+            voiceTextAppend = draftVoiceAppend,
+            onVoiceConsumed = { draftVoiceAppend = null },
+            onRequestVoice = { launchVoiceInput(forDraft = true) },
+            onDismiss = {
+                draft.cleanupFile?.delete()
+                pendingMediaDraft = null
+            },
+            onSubmit = { prompt, enter ->
+                pendingMediaDraft = null
+                uploadPreparedDraft(draft, prompt, enter)
+            },
+        )
+    }
+
+    if (showArtifactsSheet) {
+        ArtifactGallerySheet(
+            paneId = paneId,
+            artifacts = artifacts,
+            isLoading = artifactsLoading,
+            repository = repository,
+            onRefresh = { scope.launch { refreshArtifacts(reportErrors = true) } },
+            onDismiss = { showArtifactsSheet = false },
         )
     }
 }

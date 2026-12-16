@@ -332,7 +332,27 @@ data class UploadFileResponse(
     val filename: String = "",
     val bytes: Long = 0,
     val inserted: Boolean = true,
+    @SerialName("prompt_sent") val promptSent: Boolean = false,
     @SerialName("remote_host") val remoteHost: String? = null,
+)
+
+@Serializable
+data class PaneArtifactInfo(
+    val id: String,
+    val name: String,
+    @SerialName("rel_path") val relPath: String = "",
+    val mime: String = "application/octet-stream",
+    val bytes: Long = 0,
+    @SerialName("mtime_unix") val mtimeUnix: Long = 0,
+    @SerialName("is_image") val isImage: Boolean = false,
+    val source: String = "workspace",
+)
+
+@Serializable
+data class PaneArtifactsResponse(
+    val ok: Boolean = true,
+    @SerialName("pane_id") val paneId: String = "",
+    val artifacts: List<PaneArtifactInfo> = emptyList(),
 )
 
 @Serializable

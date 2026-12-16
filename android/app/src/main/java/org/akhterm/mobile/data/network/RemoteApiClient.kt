@@ -1,5 +1,6 @@
 package org.akhterm.mobile.data.network
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
@@ -30,6 +31,7 @@ import org.akhterm.mobile.data.model.HealthV2Response
 import org.akhterm.mobile.data.model.PairRequest
 import org.akhterm.mobile.data.model.PairResponse
 import org.akhterm.mobile.data.model.PairedCredentials
+import org.akhterm.mobile.data.model.PaneArtifactsResponse
 import org.akhterm.mobile.data.model.PaneDiffResponse
 import org.akhterm.mobile.data.model.PaneTailResponse
 import org.akhterm.mobile.data.model.RemoteJson
@@ -271,6 +273,7 @@ class RemoteApiClient(
         bytes: ByteArray,
         insert: Boolean = true,
         enter: Boolean = false,
+        prompt: String? = null,
     ): Result<UploadFileResponse> {
         if (bytes.isEmpty()) {
             return Result.failure(IOException("Cannot upload empty file"))
@@ -280,24 +283,88 @@ class RemoteApiClient(
         }
         val mediaType = mimeType?.toMediaTypeOrNull() ?: OCTET_STREAM_MEDIA_TYPE
         val body = bytes.toRequestBody(mediaType)
+        val trimmedPrompt = prompt?.trim()?.takeIf { it.isNotEmpty() }
         val query = linkedMapOf(
             "filename" to fileName,
             "insert" to if (insert) "1" else "0",
             "enter" to if (enter) "1" else "0",
         )
-        return executeRequest(
+        if (trimmedPrompt != null) {
+            query["prompt"] = trimmedPrompt
+        }
+        val request = runCatching {
             buildRequest(
                 creds.baseUrl,
                 listOf("api", "v2", "panes", paneId, "upload"),
                 query = query,
                 token = creds.token,
             ) {
-                header("X-Filename", fileName.replace(Regex("[\\r\\n]"), "_"))
+                header("X-Filename", fileName.replace(Regex("[^\\x20-\\x7E]"), "_"))
                 post(body)
-            },
+            }
+        }.getOrElse { return Result.failure(it) }
+        return executeRequest(
+            request,
             UploadFileResponse.serializer(),
             client = uploadClient,
         )
+    }
+
+    suspend fun getPaneArtifacts(
+        creds: PairedCredentials,
+        paneId: String,
+    ): Result<PaneArtifactsResponse> {
+        val request = runCatching {
+            buildRequest(creds.baseUrl, listOf("api", "v2", "panes", paneId, "artifacts"), token = creds.token) { get() }
+        }.getOrElse { return Result.failure(it) }
+        return executeRequest(request, PaneArtifactsResponse.serializer())
+    }
+
+    suspend fun downloadPaneArtifact(
+        creds: PairedCredentials,
+        paneId: String,
+        artifactId: String,
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        try {
+            val request = buildRequest(
+                creds.baseUrl,
+                listOf("api", "v2", "panes", paneId, "artifacts", artifactId),
+                token = creds.token,
+            ) {
+                header("Accept", "*/*")
+                get()
+            }
+            uploadClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val raw = response.body?.string().orEmpty()
+                    val msg = try {
+                        RemoteJson.decodeFromString(ErrorResponse.serializer(), raw).error
+                    } catch (_: Exception) {
+                        raw.take(200).ifBlank { "HTTP ${response.code}" }
+                    }
+                    return@withContext Result.failure(ApiException(response.code, msg))
+                }
+                val stream = response.body?.byteStream()
+                    ?: return@withContext Result.failure(IOException("Empty artifact response"))
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > MAX_UPLOAD_BYTES) {
+                        return@withContext Result.failure(IOException("Artifact exceeds 25 MB limit"))
+                    }
+                    out.write(buf, 0, n)
+                }
+                Result.success(out.toByteArray())
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     fun openEventStream(
@@ -379,6 +446,8 @@ class RemoteApiClient(
                 val parsed = RemoteJson.decodeFromString(serializer, rawBody)
                 Result.success(parsed)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
