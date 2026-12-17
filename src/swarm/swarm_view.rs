@@ -296,7 +296,7 @@ fn open_app_swarm_view() {
 
 fn focus_app_pane(sid: usize, vte: *mut GtkWidget) {
     select_session(sid);
-    if !vte.is_null() {
+    if crate::app_state::has_live_vte(vte) {
         unsafe { gtk_widget_grab_focus(vte) };
     } else {
         focus_active_vte();
@@ -321,7 +321,7 @@ fn broadcast_app_panes(targets: &[(usize, *mut GtkWidget)], prompt: &str) {
 }
 
 fn feed_pane_bytes(sid: usize, vte: *mut GtkWidget, bytes: &[u8]) {
-    let target = if !vte.is_null() {
+    let target = if crate::app_state::has_live_vte(vte) {
         vte
     } else {
         with_app(|app| app.sessions.iter().find(|s| s.id == sid).map(|s| s.active_vte()))
@@ -504,6 +504,12 @@ impl SwarmView {
         locale: UiLocale,
     ) {
         let mut inner = self.inner.borrow_mut();
+        let checked: Vec<(usize, *mut GtkWidget)> = inner
+            .cards
+            .iter()
+            .filter(|c| is_card_checked(c))
+            .map(|c| (c.sid, c.vte))
+            .collect();
         clear_swarm_cards(&mut inner);
         update_header_labels(&inner, specs, report.total_count(), locale);
         append_conflict_banner_card(&mut inner, report, locale);
@@ -513,6 +519,9 @@ impl SwarmView {
         }
         for spec in specs {
             let row = build_card_row(spec, &inner.callbacks, locale);
+            if !row.check.is_null() && checked.contains(&(row.sid, row.vte)) {
+                unsafe { gtk_toggle_button_set_active(row.check.cast(), 1) };
+            }
             unsafe { gtk_box_pack_start(inner.cards_box.cast(), row.root, 0, 0, 0) };
             inner.cards.push(row);
         }

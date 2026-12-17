@@ -1,7 +1,9 @@
 //! Compact 22px header bar shown above each split pane when >= 2 panes or zoomed.
 
+use std::cell::Cell;
 use std::ffi::{c_int, c_void, CString};
 use std::ptr;
+use std::rc::Rc;
 use std::sync::{Once, OnceLock};
 
 use crate::ffi::{
@@ -58,11 +60,12 @@ pub struct PaneHeaderState {
     pub status_dot: Option<&'static str>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct PaneHeader {
     pub container: *mut GtkWidget,
     pub bar: *mut GtkWidget,
     vte: *mut GtkWidget,
+    vte_slot: Rc<Cell<*mut GtkWidget>>,
     dot_label: *mut GtkWidget,
     agent_label: *mut GtkWidget,
     cwd_label: *mut GtkWidget,
@@ -119,22 +122,36 @@ fn make_header_label(class_name: &std::ffi::CStr, ellipsize: c_int) -> *mut GtkW
     }
 }
 
-fn make_close_button(vte: *mut GtkWidget) -> *mut GtkWidget {
+fn connect_close_signal(btn: *mut GtkWidget, vte_slot: &Rc<Cell<*mut GtkWidget>>) {
+    let sig = c"clicked".as_ptr();
+    let cb = on_close_clicked as *const c_void;
+    let raw = Rc::into_raw(Rc::clone(vte_slot)) as *mut c_void;
+    let dtor = drop_vte_slot as *const c_void;
+    unsafe { g_signal_connect_data(btn as *mut c_void, sig, cb, raw, dtor, 0) };
+}
+
+fn make_close_button(vte_slot: &Rc<Cell<*mut GtkWidget>>) -> *mut GtkWidget {
     unsafe {
         let btn = gtk_button_new_with_label(c"×".as_ptr());
         gtk_widget_set_can_focus(btn, 0);
         gtk_widget_set_tooltip_text(btn, TXT_CLOSE_TIP.cstr().as_ptr());
         add_css_class(btn, c"pane-header-close");
-        let sig = c"clicked".as_ptr();
-        let cb = on_close_clicked as *const c_void;
-        g_signal_connect_data(btn as *mut c_void, sig, cb, vte as *mut c_void, ptr::null(), 0);
+        connect_close_signal(btn, vte_slot);
         btn
     }
 }
 
+extern "C" fn drop_vte_slot(data: *mut c_void, _closure: *mut c_void) {
+    if !data.is_null() {
+        unsafe { drop(Rc::from_raw(data as *const Cell<*mut GtkWidget>)) };
+    }
+}
+
 extern "C" fn on_close_clicked(_btn: *mut GtkWidget, data: *mut c_void) {
-    if let Some(hook) = CLOSE_PANE_HOOK.get() {
-        hook(data as *mut GtkWidget);
+    if let Some(slot) = unsafe { (data as *const Cell<*mut GtkWidget>).as_ref() } {
+        if let Some(hook) = CLOSE_PANE_HOOK.get() {
+            hook(slot.get());
+        }
     }
 }
 
@@ -230,11 +247,17 @@ impl PaneHeader {
         let status_label = make_header_label(c"pane-header-status", PANGO_ELLIPSIZE_END);
         let ctx_label = make_header_label(c"pane-header-ctx", PANGO_ELLIPSIZE_END);
         let progress_bar = make_pane_progress();
-        let close = make_close_button(vte);
+        let vte_slot = Rc::new(Cell::new(vte));
+        let close = make_close_button(&vte_slot);
         let bar = build_bar(dot_label, agent_label, cwd_label, status_label, ctx_label, close);
         unsafe { gtk_box_pack_end(bar as *mut GtkBox, progress_bar, 0, 0, 2) };
         let container = wrap_header_vbox(bar, scroll);
-        Self { container, bar, vte, dot_label, agent_label, cwd_label, status_label, ctx_label, progress_bar }
+        Self { container, bar, vte, vte_slot, dot_label, agent_label, cwd_label, status_label, ctx_label, progress_bar }
+    }
+
+    pub fn rebind_vte(&mut self, vte: *mut GtkWidget) {
+        self.vte = vte;
+        self.vte_slot.set(vte);
     }
 
     #[cfg(test)]
@@ -243,6 +266,7 @@ impl PaneHeader {
             container: ptr::null_mut(),
             bar: ptr::null_mut(),
             vte: ptr::null_mut(),
+            vte_slot: Rc::new(Cell::new(ptr::null_mut())),
             dot_label: ptr::null_mut(),
             agent_label: ptr::null_mut(),
             cwd_label: ptr::null_mut(),

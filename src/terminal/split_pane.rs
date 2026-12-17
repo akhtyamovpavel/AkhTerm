@@ -718,9 +718,31 @@ impl TabPanes {
 
     pub fn all_headers(&self) -> Vec<PaneHeader> {
         let mut out = Vec::with_capacity(1 + self.extra_headers.len());
-        out.push(self.primary_header);
-        out.extend_from_slice(&self.extra_headers);
+        out.push(self.primary_header.clone());
+        out.extend(self.extra_headers.iter().cloned());
         out
+    }
+
+    pub fn rebind_primary_vte(&mut self, vte: *mut GtkWidget) {
+        self.primary_header.rebind_vte(vte);
+    }
+
+    pub fn rebind_extra_vte(
+        &mut self,
+        old_vte: *mut GtkWidget,
+        new_vte: *mut GtkWidget,
+        new_pid: i32,
+    ) -> Option<*mut GtkWidget> {
+        let idx = self.extra.iter().position(|p| p.vte == old_vte)?;
+        self.extra[idx].vte = new_vte;
+        self.extra[idx].child_pid = new_pid;
+        if let Some(hdr) = self.extra_headers.get_mut(idx) {
+            hdr.rebind_vte(new_vte);
+        }
+        if self.last_focus == old_vte {
+            self.last_focus = new_vte;
+        }
+        Some(self.extra[idx].scroll)
     }
 
     pub fn sync_header_visibility(&self) {

@@ -350,14 +350,17 @@ struct MigrateBtnCtx {
 }
 
 extern "C" fn on_migrate_target_clicked(_btn: *mut GtkWidget, data: *mut c_void) {
-    let ctx = unsafe { &*(data as *const MigrateBtnCtx) };
-    let split = !ctx.split_check.is_null()
-        && unsafe { gtk_toggle_button_get_active(ctx.split_check.cast()) != 0 };
+    let (popover, split, target) = {
+        let ctx = unsafe { &*(data as *const MigrateBtnCtx) };
+        let split = !ctx.split_check.is_null()
+            && unsafe { gtk_toggle_button_get_active(ctx.split_check.cast()) != 0 };
+        (ctx.popover, split, ctx.target)
+    };
     let placement = if split { MigratePlacement::SplitRight } else { MigratePlacement::NewTab };
-    if !ctx.popover.is_null() {
-        unsafe { gtk_popover_popdown(ctx.popover) };
+    if !popover.is_null() {
+        unsafe { gtk_popover_popdown(popover) };
     }
-    let _ = execute_migration(ctx.target, placement);
+    let _ = execute_migration(target, placement);
 }
 
 extern "C" fn drop_migrate_btn_ctx(data: *mut c_void, _closure: *mut c_void) {

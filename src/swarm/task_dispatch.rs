@@ -897,14 +897,22 @@ extern "C" fn on_source_changed(combo: *mut GtkWidget, data: *mut c_void) {
     apply_selected_source(ctx, idx);
 }
 
+unsafe fn retain_modal_ctx(data: *mut c_void) -> Rc<DispatchModalCtx> {
+    let raw = data as *const DispatchModalCtx;
+    unsafe {
+        Rc::increment_strong_count(raw);
+        Rc::from_raw(raw)
+    }
+}
+
 extern "C" fn on_cancel_clicked(_btn: *mut GtkWidget, data: *mut c_void) {
-    let ctx = unsafe { &*(data as *const DispatchModalCtx) };
-    close_modal(ctx);
+    let ctx = unsafe { retain_modal_ctx(data) };
+    close_modal(&ctx);
 }
 
 extern "C" fn on_launch_clicked(_btn: *mut GtkWidget, data: *mut c_void) {
-    let ctx = unsafe { &*(data as *const DispatchModalCtx) };
-    submit_modal(ctx);
+    let ctx = unsafe { retain_modal_ctx(data) };
+    submit_modal(&ctx);
 }
 
 extern "C" fn on_modal_destroy(_win: *mut GtkWidget, data: *mut c_void) {
@@ -927,8 +935,8 @@ extern "C" fn on_modal_key_press(
         }
         gdk_event_get_state(event, &mut state);
     }
-    let ctx = unsafe { &*(data as *const DispatchModalCtx) };
-    handle_modal_key(ctx, keyval, state)
+    let ctx = unsafe { retain_modal_ctx(data) };
+    handle_modal_key(&ctx, keyval, state)
 }
 
 fn handle_modal_key(ctx: &DispatchModalCtx, keyval: c_uint, state: c_uint) -> c_int {

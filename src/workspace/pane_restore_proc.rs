@@ -45,13 +45,8 @@ pub fn extract_agy_conversation_id(path: &Path) -> Option<String> {
 
 fn extract_uuid_from_rollout_stem(stem: &str) -> Option<String> {
     let rest = stem.strip_prefix("rollout-")?;
-    if rest.len() > 20 {
-        let candidate = &rest[20..];
-        if is_valid_session_id(candidate) {
-            return Some(candidate.to_owned());
-        }
-    }
-    None
+    let candidate = rest.get(20..)?;
+    is_valid_session_id(candidate).then(|| candidate.to_owned())
 }
 
 fn parse_codex_id_line(line: &str) -> Option<String> {
@@ -247,10 +242,35 @@ fn find_foreground_non_shell<'a>(root_pid: i32, tpgid: i32, procs: &'a [ProcEntr
     matching
 }
 
+fn agent_match_rank(p: &ProcEntry, kind: AgentKind, tpgid: i32) -> Option<u8> {
+    if detect_entry_agent(&p.argv) != Some(kind) {
+        return None;
+    }
+    let fg = u8::from(tpgid <= 0 || p.pgrp == tpgid || p.pid == tpgid) * 2;
+    let interactive = u8::from(!is_oneshot_agent_invocation(kind, &p.argv));
+    Some(fg + interactive)
+}
+
+fn pick_matching_agent_entry<'a>(
+    kind: AgentKind,
+    tpgid: i32,
+    procs: &'a [ProcEntry],
+) -> Option<&'a ProcEntry> {
+    let mut best: Option<(u8, &'a ProcEntry)> = None;
+    for p in procs {
+        if let Some(rank) = agent_match_rank(p, kind, tpgid) {
+            if best.is_none_or(|(b, _)| rank > b) {
+                best = Some((rank, p));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
 fn find_agent_entry<'a>(root_pid: i32, tpgid: i32, procs: &'a [ProcEntry]) -> Option<(AgentKind, &'a ProcEntry)> {
     if let Some(name) = select_tree_agent(root_pid, tpgid, procs) {
         if let Some(kind) = AgentKind::from_detected_name(name) {
-            if let Some(entry) = procs.iter().find(|p| detect_entry_agent(&p.argv) == Some(kind)) {
+            if let Some(entry) = pick_matching_agent_entry(kind, tpgid, procs) {
                 return Some((kind, entry));
             }
         }
@@ -296,11 +316,29 @@ fn capture_app_spec(
     fg: &ProcEntry,
     root_pid: i32,
     cached_proxy: &[(String, String)],
+    pending: Option<&PaneRestoreSpec>,
 ) -> (PaneRestoreSpec, Vec<(String, String)>, bool) {
+    if !is_allowlisted_app(&fg.argv) {
+        return pending_or_non_allowlisted(fg.pid, root_pid, cached_proxy, pending);
+    }
     let proxy_env = resolve_pane_proxy_env(root_pid, Some(fg.pid), cached_proxy);
-    let app_argv = if is_allowlisted_app(&fg.argv) { fg.argv.clone() } else { Vec::new() };
-    let spec = PaneRestoreSpec { proxy_env: proxy_env.clone(), agent: None, app_argv }.sanitized();
+    let spec = PaneRestoreSpec { proxy_env: proxy_env.clone(), agent: None, app_argv: fg.argv.clone() }.sanitized();
     (spec, proxy_env, true)
+}
+
+fn pending_or_non_allowlisted(
+    fg_pid: i32,
+    root_pid: i32,
+    cached_proxy: &[(String, String)],
+    pending: Option<&PaneRestoreSpec>,
+) -> (PaneRestoreSpec, Vec<(String, String)>, bool) {
+    if let Some(prev) = pending {
+        let spec = prev.sanitized();
+        return (spec.clone(), spec.proxy_env.clone(), false);
+    }
+    let proxy_env = resolve_pane_proxy_env(root_pid, Some(fg_pid), cached_proxy);
+    let spec = PaneRestoreSpec { proxy_env: proxy_env.clone(), agent: None, app_argv: Vec::new() }.sanitized();
+    (spec, proxy_env, false)
 }
 
 fn pending_or_idle_spec(
@@ -335,7 +373,7 @@ pub fn capture_pane_restore(
         return capture_agent_spec(kind, entry, root_pid, cwd, telemetry, home, cached_proxy);
     }
     if let Some(fg) = find_foreground_non_shell(root_pid, tpgid, &procs) {
-        return capture_app_spec(fg, root_pid, cached_proxy);
+        return capture_app_spec(fg, root_pid, cached_proxy, pending);
     }
     pending_or_idle_spec(root_pid, cached_proxy, pending)
 }
@@ -449,6 +487,35 @@ mod tests {
                 crate::ffi::gtk_widget_destroy(vte);
             }
         });
+    }
+
+    #[test]
+    fn rollout_stem_handles_multibyte_utf8_without_panicking() {
+        let cyr = "rollout-привет-мир-тест-файл";
+        let short = "rollout-short";
+        assert_eq!(extract_uuid_from_rollout_stem(cyr), None);
+        assert_eq!(extract_uuid_from_rollout_stem(short), None);
+    }
+
+    #[test]
+    fn prefers_foreground_interactive_agent_entry() {
+        let p0 = ProcEntry { pid: 100, ppid: 1, pgrp: 100, argv: vec!["zsh".into()] };
+        let p1 = ProcEntry { pid: 101, ppid: 100, pgrp: 101, argv: vec!["claude".into(), "-p".into(), "bg".into()] };
+        let p2 = ProcEntry { pid: 102, ppid: 100, pgrp: 102, argv: vec!["claude".into(), "--model".into(), "opus".into()] };
+        let procs = [p0, p1, p2];
+        let (kind, entry) = find_agent_entry(100, 102, &procs).expect("fg agent");
+        assert_eq!(kind, AgentKind::Claude);
+        assert_eq!(entry.pid, 102);
+    }
+
+    #[test]
+    fn preserves_pending_restore_on_transient_fg_command() {
+        let fg = ProcEntry { pid: 103, ppid: 100, pgrp: 103, argv: vec!["starship".into(), "prompt".into()] };
+        let agent = RestoredAgent { kind: AgentKind::Agy, session_id: Some("conv-1".into()), extra_flags: vec![] };
+        let pending = PaneRestoreSpec { proxy_env: vec![], agent: Some(agent), app_argv: vec![] };
+        let (spec, _, saw_fg) = capture_app_spec(&fg, 100, &[], Some(&pending));
+        assert!(!saw_fg);
+        assert_eq!(spec.agent, pending.agent);
     }
 
     #[test]
