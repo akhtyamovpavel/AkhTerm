@@ -200,8 +200,7 @@ pub fn drain_requests() -> usize {
     let pending = server_slot().lock().ok().and_then(|g| g.as_ref().map(RemoteServer::drain_pending)).unwrap_or_default();
     let count = pending.len();
     for item in pending {
-        let resp = dispatch_bridge(item.request.clone());
-        item.respond(resp);
+        item.respond_with(dispatch_bridge);
     }
     if count > 0 {
         sync_topbar_widget();
@@ -259,10 +258,11 @@ fn tail_changed(pid: &str, tail_json: &str) -> bool {
 
 fn broadcast_watched_tails(sse: &Arc<SseHub>, watched: &[String]) {
     for pid in watched {
-        if let Ok(tail) = capture_pane_tail(pid, 120) {
-            let tail_json = encode_tail_json(&tail);
-            if tail_changed(pid, &tail_json) {
-                sse.broadcast_pane_tail(pid, &tail_json);
+        if let Ok(mut tail) = read_pane_tail_unsequenced(pid, 120) {
+            let fingerprint = encode_tail_json(&tail);
+            if tail_changed(pid, &fingerprint) {
+                tail.seq = next_tail_seq(pid);
+                sse.broadcast_pane_tail(pid, &encode_tail_json(&tail));
             }
         }
     }
@@ -464,12 +464,18 @@ fn lookup_pane_tail(target: PaneId, max_lines: usize) -> Option<(String, Option<
     .flatten()
 }
 
-pub fn capture_pane_tail(pane_id: &str, max_lines: usize) -> Result<PaneTailResponse, String> {
+fn read_pane_tail_unsequenced(pane_id: &str, max_lines: usize) -> Result<PaneTailResponse, String> {
     let raw_id = parse_pane_id_num(pane_id).ok_or_else(|| format!("invalid pane_id '{pane_id}'"))?;
     let Some((state, approval_snippet, approval_kind, lines)) = lookup_pane_tail(PaneId::new(raw_id), max_lines) else {
         return Err(format!("pane not found: {pane_id}"));
     };
-    Ok(PaneTailResponse { pane_id: raw_id.to_string(), seq: next_tail_seq(pane_id), state, approval_snippet, approval_kind, lines })
+    Ok(PaneTailResponse { pane_id: raw_id.to_string(), seq: 0, state, approval_snippet, approval_kind, lines })
+}
+
+pub fn capture_pane_tail(pane_id: &str, max_lines: usize) -> Result<PaneTailResponse, String> {
+    let mut tail = read_pane_tail_unsequenced(pane_id, max_lines)?;
+    tail.seq = next_tail_seq(pane_id);
+    Ok(tail)
 }
 
 fn find_pane_vte_and_kind(pane_id: &str) -> Result<(*mut GtkWidget, Option<ApprovalKind>), String> {

@@ -107,12 +107,42 @@ fn read_artifact_blob(pane_id: &str, art_id: &str, cwd: &str, git_root: Option<&
     }
 }
 
-pub fn handle_v2_pane_artifact(pane_id: &str, art_id: Option<&str>) -> RemoteBridgeResponse {
-    let (norm_id, cwd, git_root, tail, is_ssh) = match lookup_pane_context(pane_id) { Ok(v) => v, Err(m) => return RemoteBridgeResponse::NotFound(m) };
-    if let Some(id) = art_id { return read_artifact_blob(&norm_id, id, &cwd, git_root.as_deref(), &tail, is_ssh); }
-    let list = collect_pane_artifacts(&norm_id, &cwd, git_root.as_deref(), &tail, is_ssh);
+pub fn handle_v2_artifact_ctx(pane_id: &str) -> RemoteBridgeResponse {
+    match lookup_pane_context(pane_id) {
+        Ok((norm_id, cwd, git_root, tail, is_ssh)) => {
+            RemoteBridgeResponse::ArtifactCtx { pane_id: norm_id, cwd, git_root, tail, is_ssh }
+        }
+        Err(m) => RemoteBridgeResponse::NotFound(m),
+    }
+}
+
+fn serve_artifact_from_ctx(
+    norm_id: String, cwd: &str, git_root: Option<&str>, tail: &str, is_ssh: bool, art_id: Option<&str>,
+) -> RemoteBridgeResponse {
+    if let Some(id) = art_id {
+        return read_artifact_blob(&norm_id, id, cwd, git_root, tail, is_ssh);
+    }
+    let list = collect_pane_artifacts(&norm_id, cwd, git_root, tail, is_ssh);
     ok_json_obj(vec![
         ("ok".into(), JsonVal::Bool(true)), ("pane_id".into(), JsonVal::Str(norm_id)),
         ("artifacts".into(), JsonVal::Array(list.iter().map(encode_entry).collect())),
     ])
+}
+
+pub fn execute_artifact_off_thread<F>(pane_id: String, art_id: Option<String>, mut bridge: F) -> RemoteBridgeResponse
+where
+    F: FnMut(crate::remote::http::RemoteBridgeRequest) -> RemoteBridgeResponse,
+{
+    let req = crate::remote::http::RemoteBridgeRequest::V2(super::V2BridgeRequest::PaneArtifactCtx { pane_id });
+    match bridge(req) {
+        RemoteBridgeResponse::ArtifactCtx { pane_id, cwd, git_root, tail, is_ssh } => {
+            serve_artifact_from_ctx(pane_id, &cwd, git_root.as_deref(), &tail, is_ssh, art_id.as_deref())
+        }
+        other => other,
+    }
+}
+
+pub fn handle_v2_pane_artifact(pane_id: &str, art_id: Option<&str>) -> RemoteBridgeResponse {
+    let (norm_id, cwd, git_root, tail, is_ssh) = match lookup_pane_context(pane_id) { Ok(v) => v, Err(m) => return RemoteBridgeResponse::NotFound(m) };
+    serve_artifact_from_ctx(norm_id, &cwd, git_root.as_deref(), &tail, is_ssh, art_id)
 }

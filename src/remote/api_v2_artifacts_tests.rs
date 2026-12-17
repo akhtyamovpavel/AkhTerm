@@ -80,3 +80,14 @@ fn reverse_artifacts_rejects_files_outside_allowed_roots() {
     let _ = fs::remove_dir_all(&root);
     let _ = fs::remove_dir_all(&out);
 }
+
+#[test]
+fn reverse_artifacts_allows_upload_dir_under_dot_local_and_handles_apostrophes() {
+    let up = super::upload::io::upload_dir().join("photo.png");
+    assert!(!is_sensitive_path(&up), "uploads under ~/.local must remain viewable");
+    assert!(is_sensitive_path(&super::upload::io::upload_dir().join(".env")));
+    let tail = "It's done! Saved to \"plot chart.png\" and `summary.md`.";
+    let found = super::artifacts::scan::extract_tail_candidates(tail, Path::new("/tmp"));
+    assert!(found.iter().any(|p| p.ends_with("plot chart.png")));
+    assert!(found.iter().any(|p| p.ends_with("summary.md")));
+}

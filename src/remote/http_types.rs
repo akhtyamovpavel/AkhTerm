@@ -25,6 +25,8 @@ pub enum RemoteBridgeResponse {
     Status(RemoteStatusResponse),
     Tail(PaneTailResponse),
     OkJson(String),
+    UploadTarget(Option<String>),
+    ArtifactCtx { pane_id: String, cwd: String, git_root: Option<String>, tail: String, is_ssh: bool },
     Binary { content_type: &'static str, filename: String, body: Vec<u8> },
     PayloadTooLarge(String),
     NotFound(String),
@@ -42,16 +44,29 @@ pub(crate) fn static_asset_headers() -> Vec<String> {
     raw.into_iter().map(str::to_owned).collect()
 }
 
-pub(crate) fn binary_artifact_headers(content_type: &'static str, filename: &str) -> Vec<String> {
+fn content_disposition(content_type: &'static str, filename: &str) -> String {
     let safe = crate::remote_api_v2::safe_disposition_name(filename);
     let attach = content_type.starts_with("text/html") || matches!(content_type, "image/svg+xml" | "application/pdf");
     let disp = if attach { "attachment" } else { "inline" };
+    format!("Content-Disposition: {disp}; filename=\"{safe}\"")
+}
+
+pub(crate) fn binary_artifact_headers(content_type: &'static str, filename: &str) -> Vec<String> {
     vec![
         "Cache-Control: no-store".into(),
         "X-Content-Type-Options: nosniff".into(),
         "Content-Security-Policy: default-src 'none'; sandbox".into(),
-        format!("Content-Disposition: {disp}; filename=\"{safe}\""),
+        content_disposition(content_type, filename),
     ]
+}
+
+fn bridge_err_to_http(resp: RemoteBridgeResponse) -> HttpResponse {
+    match resp {
+        RemoteBridgeResponse::PayloadTooLarge(m) => HttpResponse::error(413, "Payload Too Large", &m),
+        RemoteBridgeResponse::NotFound(m) => HttpResponse::error(404, "Not Found", &m),
+        RemoteBridgeResponse::Error(m) => HttpResponse::error(500, "Internal Server Error", &m),
+        _ => HttpResponse::error(500, "Internal Server Error", "internal bridge response"),
+    }
 }
 
 pub(crate) fn bridge_resp_to_http(resp: RemoteBridgeResponse) -> HttpResponse {
@@ -60,8 +75,6 @@ pub(crate) fn bridge_resp_to_http(resp: RemoteBridgeResponse) -> HttpResponse {
         RemoteBridgeResponse::Tail(t) => HttpResponse::json(200, "OK", encode_tail_json(&t)),
         RemoteBridgeResponse::OkJson(json) => HttpResponse::json(200, "OK", json),
         RemoteBridgeResponse::Binary { content_type, filename, body } => HttpResponse::binary_artifact(content_type, &filename, body),
-        RemoteBridgeResponse::PayloadTooLarge(m) => HttpResponse::error(413, "Payload Too Large", &m),
-        RemoteBridgeResponse::NotFound(m) => HttpResponse::error(404, "Not Found", &m),
-        RemoteBridgeResponse::Error(m) => HttpResponse::error(500, "Internal Server Error", &m),
+        other => bridge_err_to_http(other),
     }
 }

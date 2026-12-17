@@ -27,9 +27,11 @@ extern "C" {
 
 use crate::remote::auth::{local_hostname, preferred_qr_host, PairedDevice, RemoteAuthStore, TokenScope, PAIRING_TTL_SECS};
 use crate::remote::http::{
-    extract_token, origin_matches_host, read_http_request_with_guard, route_request, HttpResponse,
+    bridge_response_to_http, extract_token, origin_matches_host, read_http_request_with_guard,
+    route_with_auth, try_public_route, AuthRouteStep, HttpRequest, HttpResponse,
     RemoteBridgeRequest, RemoteBridgeResponse, RouteOutcome,
 };
+use crate::remote_api_v2::{execute_artifact_off_thread, execute_upload_off_thread, V2BridgeRequest};
 use crate::remote::protocol::{build_qr_pair_url, encode_status_json};
 use crate::remote::sse::SseHub;
 
@@ -53,6 +55,16 @@ impl PendingRemoteRequest {
             *slot = Some(response);
             cvar.notify_one();
         }
+    }
+
+    pub fn respond_with(self, f: impl FnOnce(RemoteBridgeRequest) -> RemoteBridgeResponse) {
+        let Self { request, reply } = self;
+        let response = f(request);
+        let (lock, cvar) = &*reply;
+        if let Ok(mut slot) = lock.lock() {
+            *slot = Some(response);
+            cvar.notify_one();
+        };
     }
 }
 
@@ -241,16 +253,36 @@ fn spawn_http_worker(stream: TcpStream, ctx: &Arc<WorkerCtx>, active: &Arc<Atomi
     });
 }
 
-fn dispatch_client_http(req: &crate::remote::http::HttpRequest, ctx: &WorkerCtx) -> RouteOutcome {
+fn execute_bridge_request(breq: RemoteBridgeRequest, ctx: &WorkerCtx) -> RemoteBridgeResponse {
+    match breq {
+        RemoteBridgeRequest::V2(V2BridgeRequest::PaneUpload { pane_id, filename, data, insert, enter, prompt }) => {
+            execute_upload_off_thread(pane_id, filename, data, insert, enter, prompt, |r| enqueue_and_wait(r, ctx))
+        }
+        RemoteBridgeRequest::V2(V2BridgeRequest::PaneArtifact { pane_id, artifact_id }) => {
+            execute_artifact_off_thread(pane_id, artifact_id, |r| enqueue_and_wait(r, ctx))
+        }
+        other => enqueue_and_wait(other, ctx),
+    }
+}
+
+fn route_auth_locked(req: &HttpRequest, ctx: &WorkerCtx) -> AuthRouteStep {
     let mut auth = ctx.auth.lock().unwrap_or_else(|e| e.into_inner());
-    route_request(
-        req,
-        &mut auth,
-        &ctx.host_name,
-        env!("CARGO_PKG_VERSION"),
-        |dev_id| ctx.sse.disconnect_device(dev_id),
-        |breq| enqueue_and_wait(breq, ctx),
-    )
+    route_with_auth(req, &mut auth, &ctx.host_name, env!("CARGO_PKG_VERSION"), |dev_id| {
+        ctx.sse.disconnect_device(dev_id);
+    })
+}
+
+fn dispatch_client_http(req: &HttpRequest, ctx: &WorkerCtx) -> RouteOutcome {
+    if let Some(resp) = try_public_route(req, env!("CARGO_PKG_VERSION")) {
+        return RouteOutcome::Response(resp);
+    }
+    match route_auth_locked(req, ctx) {
+        AuthRouteStep::Response(resp) => RouteOutcome::Response(resp),
+        AuthRouteStep::SseSubscribe { device_id, pane_id, last_event_id } => {
+            RouteOutcome::SseSubscribe { device_id, pane_id, last_event_id }
+        }
+        AuthRouteStep::Bridge(breq) => RouteOutcome::Response(bridge_response_to_http(execute_bridge_request(breq, ctx))),
+    }
 }
 
 fn attach_sse_client(
@@ -267,17 +299,25 @@ fn attach_sse_client(
     let _ = ctx.sse.add_client_with_replay(stream, device_id, pane_id, last_event_id, snap.as_deref());
 }
 
-fn is_authorized_upload(head: &crate::remote::http::HttpRequest, ctx: &WorkerCtx) -> bool {
-    if !origin_matches_host(head) { return false; }
-    let Some(tok) = extract_token(head) else { return false; };
+fn authorize_upload(head: &HttpRequest, ctx: &WorkerCtx) -> Result<(), HttpResponse> {
+    if !origin_matches_host(head) {
+        return Err(HttpResponse::error(403, "Forbidden", "origin mismatch"));
+    }
+    let Some(tok) = extract_token(head) else {
+        return Err(HttpResponse::error(401, "Unauthorized", "unauthorized"));
+    };
     let mut auth = ctx.auth.lock().unwrap_or_else(|e| e.into_inner());
-    auth.verify_token_scoped(&tok).is_some_and(|(_, scope)| scope >= TokenScope::Full)
+    match auth.verify_token_scoped(&tok) {
+        Some((_, scope)) if scope >= TokenScope::Full => Ok(()),
+        Some(_) => Err(HttpResponse::error(403, "Forbidden", "insufficient token scope")),
+        None => Err(HttpResponse::error(401, "Unauthorized", "unauthorized")),
+    }
 }
 
 fn handle_tcp_client(mut stream: TcpStream, ctx: &WorkerCtx) {
     let _ = stream.set_read_timeout(Some(HTTP_IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(HTTP_IO_TIMEOUT));
-    let req = match read_http_request_with_guard(&stream, |head| is_authorized_upload(head, ctx)) {
+    let req = match read_http_request_with_guard(&stream, |head| authorize_upload(head, ctx)) {
         Ok(r) => r,
         Err(resp) => { let _ = resp.write_to(&mut stream); return; }
     };
@@ -366,6 +406,57 @@ mod tests {
         let srv2 = RemoteServer::start("127.0.0.2".into(), port, store_path.clone(), None).unwrap();
         assert_eq!(srv2.port(), port);
         drop(srv2);
+        let _ = std::fs::remove_file(&store_path);
+    }
+
+    fn raw_http(port: u16, raw: &str) -> String {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.write_all(raw.as_bytes()).unwrap();
+        let mut resp = String::new();
+        let _ = s.read_to_string(&mut resp);
+        resp
+    }
+
+    fn issue_scoped_token(srv: &RemoteServer, scope: TokenScope) -> String {
+        let mut g = srv.auth.lock().unwrap();
+        let code = g.start_pairing(Instant::now()).unwrap();
+        g.complete_pairing_scoped(&code, "Test", "web", scope, Instant::now()).unwrap().1
+    }
+
+    fn wait_for_queued_bridge(srv: &RemoteServer) {
+        for _ in 0..40 {
+            if !srv.queue.lock().unwrap().is_empty() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn bridge_wait_does_not_hold_auth_lock() {
+        let store_path = std::env::temp_dir().join(format!("akhterm-srv-lock-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&store_path);
+        let srv = RemoteServer::start("127.0.0.1".into(), 0, store_path.clone(), None).unwrap();
+        let tok = issue_scoped_token(&srv, TokenScope::ReadOnly);
+        let port = srv.port();
+        let worker = thread::spawn(move || raw_http(port, &format!("GET /api/v1/status HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {tok}\r\n\r\n")));
+        wait_for_queued_bridge(&srv);
+        assert!(srv.auth.try_lock().is_ok());
+        for item in srv.drain_pending() { item.respond(RemoteBridgeResponse::OkJson("{\"ok\":true}".into())); }
+        assert!(worker.join().unwrap().contains("200 OK"));
+        drop(srv);
+        let _ = std::fs::remove_file(&store_path);
+    }
+
+    #[test]
+    fn readonly_upload_returns_403_not_401() {
+        let store_path = std::env::temp_dir().join(format!("akhterm-srv-403-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&store_path);
+        let srv = RemoteServer::start("127.0.0.1".into(), 0, store_path.clone(), None).unwrap();
+        let tok = issue_scoped_token(&srv, TokenScope::ReadOnly);
+        let req = format!("POST /api/v2/panes/1/upload HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {tok}\r\nContent-Length: 3\r\n\r\nPNG");
+        assert!(raw_http(srv.port(), &req).contains("403 Forbidden"));
+        drop(srv);
         let _ = std::fs::remove_file(&store_path);
     }
 }

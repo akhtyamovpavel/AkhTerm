@@ -57,13 +57,26 @@ fn check_content_length(headers: &[(String, String)]) -> Result<usize, HttpRespo
     Ok(parsed.unwrap_or(0))
 }
 
+fn read_chunk<R: BufRead>(reader: &mut R, buf: &mut [u8]) -> Result<usize, HttpResponse> {
+    loop {
+        match reader.read(buf) {
+            Ok(n) => return Ok(n),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => {
+                return Err(HttpResponse::error(408, "Request Timeout", "body read timed out"));
+            }
+            Err(_) => return Err(bad_req("truncated request body")),
+        }
+    }
+}
+
 fn read_body_deadline<R: BufRead>(reader: &mut R, len: usize) -> Result<Vec<u8>, HttpResponse> {
     let deadline = Instant::now() + Duration::from_secs(30);
     let (mut body, mut buf) = (Vec::with_capacity(len.min(64 * 1024)), [0u8; 16 * 1024]);
     while body.len() < len {
         if Instant::now() > deadline { return Err(HttpResponse::error(408, "Request Timeout", "body read timed out")); }
         let want = (len - body.len()).min(16 * 1024);
-        let n = reader.read(&mut buf[..want]).map_err(|_| bad_req("truncated request body"))?;
+        let n = read_chunk(reader, &mut buf[..want])?;
         if n == 0 { return Err(bad_req("truncated request body")); }
         body.extend_from_slice(&buf[..n]);
     }
@@ -81,13 +94,15 @@ fn read_request_head<R: BufRead>(reader: &mut R) -> Result<HttpRequest, HttpResp
 
 pub fn read_http_request_guarded<F>(stream: &TcpStream, allow_large: F) -> Result<HttpRequest, HttpResponse>
 where
-    F: FnOnce(&HttpRequest) -> bool,
+    F: FnOnce(&HttpRequest) -> Result<(), HttpResponse>,
 {
     let mut reader = BufReader::new(stream);
     let head = read_request_head(&mut reader)?;
     let is_upload = head.method == "POST" && head.path.starts_with("/api/v2/panes/") && head.path.ends_with("/upload");
-    if is_upload && !allow_large(&head) { return Err(HttpResponse::error(401, "Unauthorized", "unauthorized")); }
-    if is_upload { let _ = stream.set_read_timeout(Some(Duration::from_secs(10))); }
+    if is_upload {
+        allow_large(&head)?;
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    }
     let len = check_content_length(&head.headers)?;
     if len > if is_upload { MAX_UPLOAD_BYTES } else { MAX_BODY_BYTES } {
         return Err(HttpResponse::error(413, "Payload Too Large", "request body exceeds limit"));

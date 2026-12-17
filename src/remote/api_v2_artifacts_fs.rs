@@ -55,8 +55,19 @@ pub fn is_visual_artifact(path: &Path) -> bool {
     matches!(lower.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "pdf" | "html" | "htm")
 }
 
+fn strip_safe_upload_prefix(path: &Path) -> Option<PathBuf> {
+    let up = upload_dir();
+    if let Ok(rel) = path.strip_prefix(&up) {
+        return Some(rel.to_path_buf());
+    }
+    let canon_up = fs::canonicalize(&up).ok()?;
+    path.strip_prefix(&canon_up).ok().map(Path::to_path_buf)
+}
+
 pub fn is_sensitive_path(path: &Path) -> bool {
-    let comps: Vec<String> = path.components().filter_map(|c| match c {
+    let owned = strip_safe_upload_prefix(path);
+    let check_path = owned.as_deref().unwrap_or(path);
+    let comps: Vec<String> = check_path.components().filter_map(|c| match c {
         Component::Normal(os) => Some(os.to_string_lossy().to_ascii_lowercase()), _ => None,
     }).collect();
     let bad_dir = comps.iter().any(|s| SENSITIVE_DIRS.contains(&s.as_str()));
