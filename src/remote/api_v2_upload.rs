@@ -90,6 +90,51 @@ fn upload_json(pane_id: &str, filename: &str, path: String, bytes: usize, insert
     ])
 }
 
+pub fn handle_v2_upload_lookup(pane_id: &str) -> RemoteBridgeResponse {
+    match lookup_target(pane_id) {
+        Ok((_, ssh_host)) => RemoteBridgeResponse::UploadTarget(ssh_host),
+        Err(m) => RemoteBridgeResponse::NotFound(m),
+    }
+}
+
+pub fn handle_v2_upload_feed(pane_id: &str, path: &str, prompt: Option<&str>, enter: bool) -> RemoteBridgeResponse {
+    match lookup_target(pane_id) {
+        Ok((vte, _)) => {
+            feed_upload(pane_id, vte, path, prompt, enter);
+            RemoteBridgeResponse::OkJson("{\"ok\":true}".into())
+        }
+        Err(m) => RemoteBridgeResponse::NotFound(m),
+    }
+}
+
+pub fn execute_upload_off_thread<F>(
+    pane_id: String, filename: String, data: Vec<u8>, insert: bool, enter: bool, prompt: Option<String>,
+    mut bridge: F,
+) -> RemoteBridgeResponse
+where
+    F: FnMut(crate::remote::http::RemoteBridgeRequest) -> RemoteBridgeResponse,
+{
+    let ssh_host = match bridge(crate::remote::http::RemoteBridgeRequest::V2(V2BridgeRequest::PaneUploadLookup { pane_id: pane_id.clone() })) {
+        RemoteBridgeResponse::UploadTarget(h) => h,
+        other => return other,
+    };
+    let saved = match save_uploaded_file(&io::upload_dir(), &filename, &data) {
+        Ok(p) => p,
+        Err(e) => return RemoteBridgeResponse::Error(format!("save upload failed: {e}")),
+    };
+    let (path, remote) = match ssh_host.as_deref() {
+        Some(h) => match try_upload_to_ssh_host(h, &saved) { Ok(rp) => (rp, Some(h.to_owned())), Err(e) => return RemoteBridgeResponse::Error(e) },
+        None => (saved.to_string_lossy().into_owned(), None),
+    };
+    if insert {
+        let req = V2BridgeRequest::PaneUploadFeed { pane_id: pane_id.clone(), path: path.clone(), prompt: prompt.clone(), enter };
+        if let err @ (RemoteBridgeResponse::NotFound(_) | RemoteBridgeResponse::Error(_)) = bridge(crate::remote::http::RemoteBridgeRequest::V2(req)) {
+            return err;
+        }
+    }
+    upload_json(&pane_id, &filename, path, data.len(), insert, insert && prompt.as_deref().is_some_and(|p| !p.is_empty()), remote)
+}
+
 pub fn handle_v2_pane_upload(
     pane_id: &str, filename: &str, data: &[u8], insert: bool, enter: bool, prompt: Option<&str>,
 ) -> RemoteBridgeResponse {

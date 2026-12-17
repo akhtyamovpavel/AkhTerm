@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::handoff::current_unix_secs;
 use crate::remote::http::RemoteBridgeResponse;
-use crate::remote::wire::feed_bytes;
+use crate::remote::wire::{feed_bytes, schedule_delayed_enter};
 use crate::swarm::task_dispatch as td;
 use crate::sys::json_lite::JsonVal;
 use crate::{app_state, paths::home_dir, session::SessionCategory, session_ops, tabs::Tab, ui_text::AGENT_ACTIONS};
@@ -25,9 +25,9 @@ fn launch_plain_agent_tab(base_cwd: &Path, cmd_name: &str, slug: &str, prompt: &
     let path = td::write_dispatch_file(&td::dispatches_dir(), slug, prompt, current_unix_secs()).map_err(|e| e.to_string())?;
     let cwd_s = base_cwd.to_string_lossy();
     let sid = session_ops::add_tab(slug, "", &cwd_s, SessionCategory::Project, &["bash", "-i"], Tab::local("shell"));
-    let cmd = format!("{cmd_name}\nRead task instructions from {} and execute them.\n", path.display());
+    let delivery = format!("Read task instructions from {} and execute them.", path.display());
     if let Some(vte) = app_state::with_app(|app| app.sessions.iter().find(|s| s.id == sid).map(|s| s.vte)).flatten() {
-        feed_bytes(vte, cmd.as_bytes());
+        td::schedule_agent_delivery(sid, vte, cmd_name.to_owned(), slug.to_owned(), delivery);
     }
     Ok(())
 }
@@ -67,8 +67,11 @@ pub(crate) fn handle_v2_broadcast(prompt: &str, filter_agent: Option<&str>) -> R
         }
         out
     }) else { return RemoteBridgeResponse::Error("AkhTerm UI is not initialized".into()); };
-    let payload = format!("{prompt}\r");
     let mut ids = Vec::with_capacity(targets.len());
-    for (pid, vte) in targets { feed_bytes(vte, payload.as_bytes()); ids.push(JsonVal::Str(pid)); }
+    for (pid, vte) in targets {
+        feed_bytes(vte, prompt.as_bytes());
+        schedule_delayed_enter(&pid, vte);
+        ids.push(JsonVal::Str(pid));
+    }
     ok_json_obj(vec![("ok".into(), JsonVal::Bool(true)), ("delivered_count".into(), JsonVal::Number(ids.len().to_string())), ("pane_ids".into(), JsonVal::Array(ids))])
 }

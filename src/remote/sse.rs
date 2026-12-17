@@ -3,11 +3,14 @@
 use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::net::TcpStream;
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::Mutex;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 pub const MAX_SSE_CLIENTS: usize = 16;
 pub const MAX_REPLAY_EVENTS: usize = 128;
+const SSE_CLIENT_QUEUE: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BufferedSseEvent {
@@ -21,7 +24,37 @@ struct SseClient {
     _id: u64,
     device_id: String,
     pane_id: Option<String>,
-    stream: TcpStream,
+    tx: Option<SyncSender<Vec<u8>>>,
+    writer: Option<JoinHandle<()>>,
+}
+
+impl SseClient {
+    fn try_push(&self, frame: &[u8]) -> bool {
+        self.tx.as_ref().is_some_and(|tx| tx.try_send(frame.to_vec()).is_ok())
+    }
+
+    fn close_and_join(mut self) {
+        drop(self.tx.take());
+        if let Some(handle) = self.writer.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn run_sse_writer_loop(mut stream: TcpStream, rx: mpsc::Receiver<Vec<u8>>) {
+    while let Ok(frame) = rx.recv() {
+        if stream.write_all(&frame).and_then(|()| stream.flush()).is_err() {
+            break;
+        }
+    }
+}
+
+fn spawn_sse_writer(stream: TcpStream) -> io::Result<(SyncSender<Vec<u8>>, JoinHandle<()>)> {
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(SSE_CLIENT_QUEUE);
+    let handle = thread::Builder::new()
+        .name("akhterm-sse-tx".into())
+        .spawn(move || run_sse_writer_loop(stream, rx))?;
+    Ok((tx, handle))
 }
 
 #[derive(Default)]
@@ -90,39 +123,57 @@ fn push_replay_event(state: &mut HubState, event: &str, data: &str, pane_id: Opt
 
 fn replay_missed_frames(state: &HubState, last_event_id: u64, pane_id: Option<&str>) -> Option<Vec<String>> {
     let oldest = state.replay_ring.front()?;
-    if last_event_id + 1 < oldest.id || last_event_id > state.next_event_id {
+    if last_event_id.saturating_add(1) < oldest.id || last_event_id > state.next_event_id {
         return None;
     }
     let frames = state
         .replay_ring
         .iter()
-        .filter(|ev| ev.id > last_event_id && ev.pane_id.as_deref() == pane_id)
+        .filter(|ev| ev.id > last_event_id && (ev.pane_id.is_none() || ev.pane_id.as_deref() == pane_id))
         .map(|ev| format_sse_frame_with_id(ev.id, &ev.event, &ev.data))
         .collect();
     Some(frames)
 }
 
-fn write_initial_or_replay(
-    stream: &mut TcpStream,
+fn prepare_initial_frames(
     state: &HubState,
     pane_id: Option<&str>,
     last_event_id: Option<u64>,
     initial_snapshot: Option<&str>,
-) -> io::Result<()> {
+) -> Vec<String> {
     if let Some(last_id) = last_event_id {
         if let Some(frames) = replay_missed_frames(state, last_id, pane_id) {
-            for frame in frames {
-                stream.write_all(frame.as_bytes())?;
-            }
-            return stream.flush();
+            return frames;
         }
     }
-    if let Some(snap) = initial_snapshot {
-        let frame = format_sse_frame_with_id(state.next_event_id, "snapshot", snap);
-        stream.write_all(frame.as_bytes())?;
-        stream.flush()?;
+    match initial_snapshot {
+        Some(snap) => vec![format_sse_frame_with_id(state.next_event_id, "snapshot", snap)],
+        None => Vec::new(),
     }
-    Ok(())
+}
+
+fn write_handshake_and_frames(stream: &mut TcpStream, frames: &[String]) -> io::Result<()> {
+    stream.write_all(sse_handshake_headers().as_bytes())?;
+    for frame in frames {
+        stream.write_all(frame.as_bytes())?;
+    }
+    stream.flush()
+}
+
+fn register_sse_client(
+    guard: &mut HubState,
+    device_id: String,
+    pane_id: Option<String>,
+    tx: SyncSender<Vec<u8>>,
+    writer: JoinHandle<()>,
+) -> u64 {
+    if guard.clients.len() >= MAX_SSE_CLIENTS {
+        guard.clients.remove(0);
+    }
+    guard.next_id += 1;
+    let id = guard.next_id;
+    guard.clients.push(SseClient { _id: id, device_id, pane_id, tx: Some(tx), writer: Some(writer) });
+    id
 }
 
 impl SseHub {
@@ -141,6 +192,16 @@ impl SseHub {
         self.add_client_with_replay(stream, device_id, pane_id, None, initial_snapshot)
     }
 
+    fn snapshot_initial_frames(
+        &self,
+        pane_id: Option<&str>,
+        last_event_id: Option<u64>,
+        initial_snapshot: Option<&str>,
+    ) -> Vec<String> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        prepare_initial_frames(&guard, pane_id, last_event_id, initial_snapshot)
+    }
+
     pub fn add_client_with_replay(
         &self,
         mut stream: TcpStream,
@@ -150,36 +211,25 @@ impl SseHub {
         initial_snapshot: Option<&str>,
     ) -> io::Result<u64> {
         let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
-        stream.write_all(sse_handshake_headers().as_bytes())?;
-        stream.flush()?;
+        let initial_frames = self.snapshot_initial_frames(pane_id.as_deref(), last_event_id, initial_snapshot);
+        write_handshake_and_frames(&mut stream, &initial_frames)?;
+        let (tx, writer) = spawn_sse_writer(stream)?;
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        write_initial_or_replay(&mut stream, &guard, pane_id.as_deref(), last_event_id, initial_snapshot)?;
-        if guard.clients.len() >= MAX_SSE_CLIENTS {
-            guard.clients.remove(0);
-        }
-        guard.next_id += 1;
-        let id = guard.next_id;
-        guard.clients.push(SseClient { _id: id, device_id, pane_id, stream });
-        Ok(id)
+        Ok(register_sse_client(&mut guard, device_id, pane_id, tx, writer))
     }
 
     pub fn broadcast_all(&self, event: &str, data: &str) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let id = push_replay_event(&mut guard, event, data, None);
         let frame = format_sse_frame_with_id(id, event, data);
-        guard.clients.retain_mut(|c| {
-            c.pane_id.is_some() || c.stream.write_all(frame.as_bytes()).and_then(|()| c.stream.flush()).is_ok()
-        });
+        guard.clients.retain(|c| c.try_push(frame.as_bytes()));
     }
 
     pub fn broadcast_pane_tail(&self, pane_id: &str, data: &str) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let id = push_replay_event(&mut guard, "pane_tail", data, Some(pane_id));
         let frame = format_sse_frame_with_id(id, "pane_tail", data);
-        guard.clients.retain_mut(|c| {
-            c.pane_id.as_deref() != Some(pane_id)
-                || c.stream.write_all(frame.as_bytes()).and_then(|()| c.stream.flush()).is_ok()
-        });
+        guard.clients.retain(|c| c.pane_id.as_deref() != Some(pane_id) || c.try_push(frame.as_bytes()));
     }
 
     pub fn watched_pane_ids(&self) -> Vec<String> {
@@ -194,9 +244,7 @@ impl SseHub {
 
     pub fn send_heartbeat(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        guard.clients.retain_mut(|c| {
-            c.stream.write_all(b": keepalive\n\n").and_then(|()| c.stream.flush()).is_ok()
-        });
+        guard.clients.retain(|c| c.try_push(b": keepalive\n\n"));
     }
 
     pub fn disconnect_device(&self, device_id: &str) {
@@ -209,7 +257,13 @@ impl SseHub {
     }
 
     pub fn close_all(&self) {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner()).clients.clear();
+        let clients = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut guard.clients)
+        };
+        for c in clients {
+            c.close_and_join();
+        }
     }
 }
 

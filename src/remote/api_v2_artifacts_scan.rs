@@ -31,7 +31,11 @@ fn clean_candidate(raw: &str, base: &Path) -> Option<PathBuf> {
 }
 
 fn extract_quoted_paths(text: &str, base: &Path) -> Vec<PathBuf> {
-    text.split(['`', '"', '\'']).skip(1).step_by(2).filter_map(|s| clean_candidate(s.trim(), base)).collect()
+    let mut out = Vec::new();
+    for delim in ['`', '"', '\''] {
+        out.extend(text.split(delim).skip(1).step_by(2).filter_map(|s| clean_candidate(s.trim(), base)));
+    }
+    out
 }
 
 fn extract_md_links(text: &str, base: &Path) -> Vec<PathBuf> {

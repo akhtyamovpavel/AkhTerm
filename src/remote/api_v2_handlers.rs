@@ -6,11 +6,11 @@ use crate::remote::protocol::encode_status_json;
 use crate::remote::wire::collect_remote_status;
 use crate::sys::json_lite::{parse_json, JsonVal};
 
-use super::artifacts::handle_v2_pane_artifact;
+use super::artifacts::{handle_v2_artifact_ctx, handle_v2_pane_artifact};
 use super::cp::{handle_v2_checkpoints, handle_v2_undo_checkpoint};
 use super::dispatch::{handle_v2_broadcast, handle_v2_dispatch};
 use super::git::handle_v2_pane_diff;
-use super::upload::handle_v2_pane_upload;
+use super::upload::{handle_v2_pane_upload, handle_v2_upload_feed, handle_v2_upload_lookup};
 use super::{capability_list, ok_json_obj, V2BridgeRequest, API_VERSION_V2};
 
 pub fn dispatch_v2_bridge(req: V2BridgeRequest) -> RemoteBridgeResponse {
@@ -29,8 +29,17 @@ fn dispatch_pane_req(req: V2BridgeRequest) -> RemoteBridgeResponse {
         V2BridgeRequest::PaneDiff { pane_id } => handle_v2_pane_diff(&pane_id),
         V2BridgeRequest::PaneCheckpoints { pane_id } => handle_v2_checkpoints(&pane_id),
         V2BridgeRequest::UndoCheckpoint { pane_id } => handle_v2_undo_checkpoint(&pane_id),
+        other => dispatch_media_req(other),
+    }
+}
+
+fn dispatch_media_req(req: V2BridgeRequest) -> RemoteBridgeResponse {
+    match req {
         V2BridgeRequest::PaneUpload { pane_id, filename, data, insert, enter, prompt } => handle_v2_pane_upload(&pane_id, &filename, &data, insert, enter, prompt.as_deref()),
+        V2BridgeRequest::PaneUploadLookup { pane_id } => handle_v2_upload_lookup(&pane_id),
+        V2BridgeRequest::PaneUploadFeed { pane_id, path, prompt, enter } => handle_v2_upload_feed(&pane_id, &path, prompt.as_deref(), enter),
         V2BridgeRequest::PaneArtifact { pane_id, artifact_id } => handle_v2_pane_artifact(&pane_id, artifact_id.as_deref()),
+        V2BridgeRequest::PaneArtifactCtx { pane_id } => handle_v2_artifact_ctx(&pane_id),
         _ => RemoteBridgeResponse::Error("unsupported v2 request".into()),
     }
 }

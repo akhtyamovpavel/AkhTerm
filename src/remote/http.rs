@@ -99,6 +99,16 @@ pub enum RouteOutcome {
     SseSubscribe { device_id: String, pane_id: Option<String>, last_event_id: Option<u64> },
 }
 
+pub enum AuthRouteStep {
+    Response(HttpResponse),
+    SseSubscribe { device_id: String, pane_id: Option<String>, last_event_id: Option<u64> },
+    Bridge(RemoteBridgeRequest),
+}
+
+pub fn bridge_response_to_http(resp: RemoteBridgeResponse) -> HttpResponse {
+    bridge_types::bridge_resp_to_http(resp)
+}
+
 pub(crate) fn bad_req(msg: &str) -> HttpResponse {
     HttpResponse::error(400, "Bad Request", msg)
 }
@@ -140,6 +150,36 @@ fn try_static_route(req: &HttpRequest) -> Option<HttpResponse> {
     }
 }
 
+pub fn try_public_route(req: &HttpRequest, version: &str) -> Option<HttpResponse> {
+    if let Some(asset) = try_static_route(req) {
+        return Some(asset);
+    }
+    if !origin_matches_host(req) {
+        return Some(HttpResponse::error(403, "Forbidden", "origin mismatch"));
+    }
+    if req.method == "GET" && req.path == "/api/v1/health" {
+        return Some(health_response(version));
+    }
+    if req.method == "GET" && req.path == "/api/v2/health" {
+        return Some(crate::remote_api_v2::health_v2_response(version));
+    }
+    None
+}
+
+pub fn route_with_auth(
+    req: &HttpRequest,
+    auth: &mut RemoteAuthStore,
+    host_name: &str,
+    version: &str,
+    on_unpair_device: impl FnOnce(&str),
+) -> AuthRouteStep {
+    if req.method == "POST" && matches!(req.path.as_str(), "/api/v1/pair" | "/api/v2/pair") {
+        return AuthRouteStep::Response(handle_pair(req, auth, host_name, version));
+    }
+    route_authenticated_step(req, auth, on_unpair_device)
+}
+
+#[cfg(test)]
 pub fn route_request<F>(
     req: &HttpRequest,
     auth: &mut RemoteAuthStore,
@@ -151,18 +191,16 @@ pub fn route_request<F>(
 where
     F: FnOnce(RemoteBridgeRequest) -> RemoteBridgeResponse,
 {
-    if let Some(asset) = try_static_route(req) {
-        return RouteOutcome::Response(asset);
+    if let Some(resp) = try_public_route(req, version) {
+        return RouteOutcome::Response(resp);
     }
-    if !origin_matches_host(req) {
-        return RouteOutcome::Response(HttpResponse::error(403, "Forbidden", "origin mismatch"));
+    match route_with_auth(req, auth, host_name, version, on_unpair_device) {
+        AuthRouteStep::Response(resp) => RouteOutcome::Response(resp),
+        AuthRouteStep::SseSubscribe { device_id, pane_id, last_event_id } => {
+            RouteOutcome::SseSubscribe { device_id, pane_id, last_event_id }
+        }
+        AuthRouteStep::Bridge(breq) => RouteOutcome::Response(bridge_response_to_http(dispatch(breq))),
     }
-    if req.method == "GET" && req.path == "/api/v1/health" { return RouteOutcome::Response(health_response(version)); }
-    if req.method == "GET" && req.path == "/api/v2/health" { return RouteOutcome::Response(crate::remote_api_v2::health_v2_response(version)); }
-    if req.method == "POST" && matches!(req.path.as_str(), "/api/v1/pair" | "/api/v2/pair") {
-        return RouteOutcome::Response(handle_pair(req, auth, host_name, version));
-    }
-    route_authenticated(req, auth, on_unpair_device, dispatch)
 }
 
 fn health_response(version: &str) -> HttpResponse {
@@ -201,7 +239,7 @@ fn pair_success_response(device_id: &str, scope: &str, token: &str, host_name: &
         ("akhterm_version".into(), JsonVal::Str(version.to_owned())), ("api_version".into(), JsonVal::Number(API_VERSION.to_string())),
     ]));
     let mut resp = HttpResponse::json(200, "OK", body);
-    resp.extra_headers.push(format!("Set-Cookie: akhterm_remote={token}; HttpOnly; SameSite=Strict; Path=/"));
+    resp.extra_headers.push(format!("Set-Cookie: akhterm_remote={token}; Max-Age=2592000; HttpOnly; SameSite=Strict; Path=/"));
     resp
 }
 
@@ -213,33 +251,31 @@ fn handle_unpair(auth: &mut RemoteAuthStore, raw_token: &str, device_id: &str, o
     resp
 }
 
-fn route_authenticated<F>(req: &HttpRequest, auth: &mut RemoteAuthStore, on_unpair: impl FnOnce(&str), dispatch: F) -> RouteOutcome
-where
-    F: FnOnce(RemoteBridgeRequest) -> RemoteBridgeResponse,
-{
+fn route_authenticated_step(
+    req: &HttpRequest,
+    auth: &mut RemoteAuthStore,
+    on_unpair: impl FnOnce(&str),
+) -> AuthRouteStep {
     let Some((device_id, scope, raw_token)) = extract_token(req).and_then(|t| auth.verify_token_scoped(&t).map(|(id, sc)| (id, sc, t))) else {
-        return RouteOutcome::Response(HttpResponse::error(401, "Unauthorized", "unauthorized"));
+        return AuthRouteStep::Response(HttpResponse::error(401, "Unauthorized", "unauthorized"));
     };
-    if let Err(resp) = crate::remote_api_v2::check_token_scope(scope, &req.method, &req.path) { return RouteOutcome::Response(resp); }
+    if let Err(resp) = crate::remote_api_v2::check_token_scope(scope, &req.method, &req.path) {
+        return AuthRouteStep::Response(resp);
+    }
     if req.method == "GET" && matches!(req.path.as_str(), "/api/v1/events" | "/api/v2/events") {
         let last_event_id = crate::remote_api_v2::extract_last_event_id(req);
-        return RouteOutcome::SseSubscribe { device_id, pane_id: req.query_param("pane_id").map(str::to_owned), last_event_id };
+        return AuthRouteStep::SseSubscribe { device_id, pane_id: req.query_param("pane_id").map(str::to_owned), last_event_id };
     }
-    if req.method == "POST" && req.path == "/api/v1/unpair" { return RouteOutcome::Response(handle_unpair(auth, &raw_token, &device_id, on_unpair)); }
+    if req.method == "POST" && req.path == "/api/v1/unpair" {
+        return AuthRouteStep::Response(handle_unpair(auth, &raw_token, &device_id, on_unpair));
+    }
     if let Some((resp, revoked_id)) = crate::remote_api_v2::try_auth_v2_route(req, auth, &device_id) {
         if let Some(id) = revoked_id { on_unpair(&id); }
-        return RouteOutcome::Response(resp);
+        return AuthRouteStep::Response(resp);
     }
-    RouteOutcome::Response(route_bridge_api(req, dispatch))
-}
-
-fn route_bridge_api<F>(req: &HttpRequest, dispatch: F) -> HttpResponse
-where
-    F: FnOnce(RemoteBridgeRequest) -> RemoteBridgeResponse,
-{
     match parse_bridge_request(req) {
-        Ok(r) => bridge_types::bridge_resp_to_http(dispatch(r)),
-        Err(resp) => resp,
+        Ok(breq) => AuthRouteStep::Bridge(breq),
+        Err(resp) => AuthRouteStep::Response(resp),
     }
 }
 

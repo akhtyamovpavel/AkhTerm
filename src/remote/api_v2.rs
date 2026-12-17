@@ -21,8 +21,10 @@ mod artifacts_tests;
 
 #[cfg(test)]
 pub use git::collect_redacted_git_diff;
+pub use artifacts::execute_artifact_off_thread;
 pub use artifacts::fs_guard::safe_disposition_name;
 pub use handlers::dispatch_v2_bridge;
+pub use upload::execute_upload_off_thread;
 
 use crate::remote::auth::{PairedDevice, RemoteAuthStore, TokenScope};
 use crate::remote::http::{bad_req, parse_json_body, HttpRequest, HttpResponse, RemoteBridgeRequest, RemoteBridgeResponse};
@@ -40,7 +42,10 @@ pub enum V2BridgeRequest {
     PaneCheckpoints { pane_id: String },
     UndoCheckpoint { pane_id: String },
     PaneUpload { pane_id: String, filename: String, data: Vec<u8>, insert: bool, enter: bool, prompt: Option<String> },
+    PaneUploadLookup { pane_id: String },
+    PaneUploadFeed { pane_id: String, path: String, prompt: Option<String>, enter: bool },
     PaneArtifact { pane_id: String, artifact_id: Option<String> },
+    PaneArtifactCtx { pane_id: String },
     PolicyStatus,
     PolicyOverride { pane_id: String, secs: u64 },
 }
