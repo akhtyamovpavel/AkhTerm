@@ -50,7 +50,7 @@ class PrivateNetworkCleartextInterceptor : Interceptor {
 
             if (host.contains(':')) {
                 val ipv6 = parseIpv6(host) ?: return false
-                return isIpv6Loopback(ipv6)
+                return isAllowedIpv6(ipv6)
             }
 
             return false
@@ -137,6 +137,31 @@ class PrivateNetworkCleartextInterceptor : Interceptor {
                 }
             }
             return out
+        }
+
+        private fun isAllowedIpv6(bytes: ByteArray): Boolean {
+            if (bytes.size != 16) return false
+            if (isIpv6Loopback(bytes)) return true
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            // fc00::/7 — IPv6 Unique Local Addresses (includes Tailscale fd7a:115c:a1e0::/48)
+            if ((b0 and 0xFE) == 0xFC) return true
+            // fe80::/10 — IPv6 link-local addresses
+            if (b0 == 0xFE && (b1 and 0xC0) == 0x80) return true
+            // ::ffff:a.b.c.d — IPv4-mapped IPv6 addresses
+            val isV4Mapped = (0 until 10).all { bytes[it] == 0.toByte() } &&
+                bytes[10] == 0xFF.toByte() &&
+                bytes[11] == 0xFF.toByte()
+            if (isV4Mapped) {
+                val octets = intArrayOf(
+                    bytes[12].toInt() and 0xFF,
+                    bytes[13].toInt() and 0xFF,
+                    bytes[14].toInt() and 0xFF,
+                    bytes[15].toInt() and 0xFF,
+                )
+                return isAllowedIpv4(octets)
+            }
+            return false
         }
 
         private fun isIpv6Loopback(bytes: ByteArray): Boolean {

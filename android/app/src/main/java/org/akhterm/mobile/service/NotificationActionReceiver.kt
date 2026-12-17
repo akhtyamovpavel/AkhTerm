@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.akhterm.mobile.AkhTermApp
 import org.akhterm.mobile.data.model.ApprovalAction
 
@@ -33,23 +34,24 @@ class NotificationActionReceiver : BroadcastReceiver() {
 
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                val result: Result<Any> = when (action) {
-                    ACTION_APPROVE_YES -> app.repository.approve(paneId, ApprovalAction.YES)
-                    ACTION_APPROVE_NO -> app.repository.approve(paneId, ApprovalAction.NO)
-                    ACTION_REPLY -> {
-                        if (replyText.isNullOrEmpty()) {
-                            Result.failure(IllegalArgumentException("Empty reply"))
-                        } else {
-                            app.repository.sendPrompt(paneId, replyText, enter = true)
+                val result: Result<Any> = withTimeoutOrNull(8_000L) {
+                    when (action) {
+                        ACTION_APPROVE_YES -> app.repository.approve(paneId, ApprovalAction.YES)
+                        ACTION_APPROVE_NO -> app.repository.approve(paneId, ApprovalAction.NO)
+                        ACTION_REPLY -> {
+                            if (replyText.isNullOrEmpty()) {
+                                Result.failure(IllegalArgumentException("Empty reply"))
+                            } else {
+                                app.repository.sendPrompt(paneId, replyText, enter = true)
+                            }
                         }
-                    }
 
-                    else -> return@launch
-                }
+                        else -> null
+                    }
+                } ?: Result.failure(java.io.IOException("Timed out waiting for desktop"))
 
                 result.onSuccess {
                     app.notificationHelper.cancelNotification(notificationId)
-                    app.repository.refreshStatus()
                 }.onFailure { err ->
                     app.notificationHelper.postActionError(
                         paneId = paneId,

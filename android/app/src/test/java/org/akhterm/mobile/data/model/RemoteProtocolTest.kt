@@ -322,7 +322,7 @@ class RemoteProtocolTest {
             server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody("id: 43\nevent: snapshot\ndata: {}\n\n"))
             val es = client.openEventStream(creds, paneId = "7", lastEventId = 42L, listener = object : EventSourceListener() {})
             val sseReq = server.takeRequest()
-            es.cancel()
+            es?.cancel()
             assertEquals("/api/v2/events?pane_id=7", sseReq.path)
             assertEquals("42", sseReq.getHeader("Last-Event-ID"))
         } finally {

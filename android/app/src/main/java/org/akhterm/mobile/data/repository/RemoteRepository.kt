@@ -88,6 +88,7 @@ class RemoteRepository(
             tokenStore.saveProfile(creds)
             _credentials.value = creds
             _profiles.value = tokenStore.loadProfiles()
+            _status.value = null
             lastGlobalEventId = null
             lastPaneEventIds.clear()
             _connectionState.value = ConnectionState.CONNECTING
@@ -152,7 +153,7 @@ class RemoteRepository(
         return apiClient.focusPane(creds, paneId)
     }
 
-    suspend fun unpair(): Result<Unit> {
+    fun unpair(): Result<Unit> {
         val creds = _credentials.value
         clearLocalCredentials()
         if (creds != null) {
@@ -317,6 +318,10 @@ class RemoteRepository(
                             RemoteJson.decodeFromString(RemoteStatusResponse.serializer(), data)
                         }.onSuccess(onSnapshot)
                     }
+                }
+
+                override fun onClosed(eventSource: EventSource) {
+                    onError(null, null)
                 }
 
                 override fun onFailure(

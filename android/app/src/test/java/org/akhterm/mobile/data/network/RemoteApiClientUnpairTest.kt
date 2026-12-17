@@ -33,4 +33,17 @@ class RemoteApiClientUnpairTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun invalidBaseUrlReturnsResultFailureWithoutThrowing() = runTest {
+        val client = RemoteApiClient()
+        assertTrue(client.health("not a valid url").isFailure)
+        val badCreds = PairedCredentials(
+            baseUrl = "ftp://10.0.0.1:8787",
+            deviceId = "dev-bad",
+            token = "0123456789abcdef0123456789abcdef",
+            hostName = "bad",
+        )
+        assertTrue(client.getStatus(badCreds).isFailure)
+    }
 }

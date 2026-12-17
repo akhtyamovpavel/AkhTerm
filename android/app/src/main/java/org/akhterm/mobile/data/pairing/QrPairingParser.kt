@@ -1,5 +1,6 @@
 package org.akhterm.mobile.data.pairing
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
@@ -61,7 +62,8 @@ object QrPairingParser {
         }
         val portPart = if (uri.port != -1) ":${uri.port}" else ""
         val cleanPath = (uri.rawPath ?: "").trimEnd('/')
-        return "$scheme://$normalizedHost$portPart$cleanPath"
+        val candidate = "$scheme://$normalizedHost$portPart$cleanPath"
+        return if (candidate.toHttpUrlOrNull() != null) candidate else null
     }
 
     private fun parseDeepLink(raw: String): PairingPayload? {
