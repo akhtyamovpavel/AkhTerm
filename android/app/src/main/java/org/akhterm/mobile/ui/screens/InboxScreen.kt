@@ -46,8 +46,11 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,6 +71,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.akhterm.mobile.R
 import org.akhterm.mobile.data.model.ApprovalAction
@@ -96,11 +104,13 @@ import org.akhterm.mobile.ui.theme.TerminalMonoStyle
 @Composable
 fun InboxScreen(
     repository: RemoteRepository,
+    backgroundMonitorEnabled: Boolean = true,
     onOpenPane: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onRepairNeeded: () -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val colors = LocalAkhTermColors.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -111,11 +121,37 @@ fun InboxScreen(
     val lastError by repository.lastError.collectAsState()
 
     var isRefreshing by remember { mutableStateOf(false) }
-    var busyPaneId by remember { mutableStateOf<String?>(null) }
+    var busyPaneIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var sortModeName by rememberSaveable { mutableStateOf(InboxSortMode.RECENT.name) }
     val sortMode = remember(sortModeName) {
         runCatching { InboxSortMode.valueOf(sortModeName) }.getOrDefault(InboxSortMode.RECENT)
+    }
+
+    var nowSecs by remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            delay(30_000L)
+            nowSecs = System.currentTimeMillis() / 1000L
+        }
+    }
+    LaunchedEffect(status) {
+        nowSecs = System.currentTimeMillis() / 1000L
+    }
+
+    LaunchedEffect(backgroundMonitorEnabled, credentials?.deviceId) {
+        if (!backgroundMonitorEnabled && credentials != null) {
+            repository.refreshStatus()
+        }
+    }
+    DisposableEffect(lifecycleOwner, backgroundMonitorEnabled) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && !backgroundMonitorEnabled) {
+                scope.launch { repository.refreshStatus() }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
     var hasNotificationPermission by remember {
@@ -146,7 +182,6 @@ fun InboxScreen(
     val sections = remember(filteredPanes) {
         InboxGrouping.groupPanes(filteredPanes)
     }
-    val nowSecs = remember(status) { System.currentTimeMillis() / 1000L }
 
     fun triggerRefresh() {
         scope.launch {
@@ -159,12 +194,16 @@ fun InboxScreen(
     }
 
     fun quickApprove(paneId: String, action: ApprovalAction) {
+        if (paneId in busyPaneIds) return
         scope.launch {
-            busyPaneId = paneId
-            repository.approve(paneId, action).onFailure { err ->
-                err.message?.let { snackbarHostState.showSnackbar(it) }
+            busyPaneIds = busyPaneIds + paneId
+            try {
+                repository.approve(paneId, action).onFailure { err ->
+                    err.message?.let { snackbarHostState.showSnackbar(it) }
+                }
+            } finally {
+                busyPaneIds = busyPaneIds - paneId
             }
-            busyPaneId = null
         }
     }
 
@@ -415,7 +454,7 @@ fun InboxScreen(
                                 PaneGroupSurface(
                                     panes = recentPanes,
                                     nowSecs = nowSecs,
-                                    busyPaneId = busyPaneId,
+                                    busyPaneIds = busyPaneIds,
                                     onOpenPane = onOpenPane,
                                     onQuickApprove = { id -> quickApprove(id, ApprovalAction.YES) },
                                     onQuickReject = { id -> quickApprove(id, ApprovalAction.NO) },
@@ -435,7 +474,7 @@ fun InboxScreen(
                                     PaneGroupSurface(
                                         panes = section.panes,
                                         nowSecs = nowSecs,
-                                        busyPaneId = busyPaneId,
+                                        busyPaneIds = busyPaneIds,
                                         onOpenPane = onOpenPane,
                                         onQuickApprove = { id -> quickApprove(id, ApprovalAction.YES) },
                                         onQuickReject = { id -> quickApprove(id, ApprovalAction.NO) },
@@ -525,7 +564,7 @@ private fun InboxSearchBar(
 private fun PaneGroupSurface(
     panes: List<RemotePaneSummary>,
     nowSecs: Long,
-    busyPaneId: String?,
+    busyPaneIds: Set<String>,
     onOpenPane: (String) -> Unit,
     onQuickApprove: (String) -> Unit,
     onQuickReject: (String) -> Unit,
@@ -543,7 +582,7 @@ private fun PaneGroupSurface(
             PaneRow(
                 pane = pane,
                 nowSecs = nowSecs,
-                isBusy = busyPaneId == pane.paneId,
+                isBusy = pane.paneId in busyPaneIds,
                 onClick = { onOpenPane(pane.paneId) },
                 onQuickApprove = { onQuickApprove(pane.paneId) },
                 onQuickReject = { onQuickReject(pane.paneId) },

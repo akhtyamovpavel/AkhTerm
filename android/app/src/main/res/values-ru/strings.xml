@@ -150,6 +150,8 @@
     <string name="pane_diff_empty">Рабочее дерево чистое</string>
     <string name="pane_undo_cp">Откат CP</string>
     <string name="pane_undo_cp_ok">Восстановлено %1$s</string>
+    <string name="pane_undo_cp_confirm_title">Откатить к последнему чекпоинту?</string>
+    <string name="pane_undo_cp_confirm_body">Файлы проекта в этой панели будут возвращены к последнему Git-чекпоинту.</string>
     <string name="pane_close">Закрыть</string>
     <string name="pane_truncated">Вывод diff обрезан</string>
     <string name="pane_artifacts">Артефакты</string>

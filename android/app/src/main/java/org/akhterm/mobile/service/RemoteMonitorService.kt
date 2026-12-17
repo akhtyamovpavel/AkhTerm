@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.os.Build
 import android.os.IBinder
@@ -34,13 +35,23 @@ import java.util.concurrent.atomic.AtomicReference
 
 class RemoteMonitorService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val connectionLock = Any()
     private val activeEventSource = AtomicReference<EventSource?>(null)
     private val reconnectAttempt = AtomicInteger(0)
     private var reconnectJob: Job? = null
+    @Volatile
+    private var connectionGen: Long = 0L
+    @Volatile
+    private var destroyed: Boolean = false
+    @Volatile
+    private var activeCredsKey: String? = null
+    @Volatile
+    private var hasNetwork: Boolean = true
 
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastActiveNetworkHandle: Long? = null
+    private var lastLinkSignature: String? = null
 
     private val seenEventIds = Collections.synchronizedSet(LinkedHashSet<String>())
     private val notifiedWaitingPanes = Collections.synchronizedSet(HashSet<String>())
@@ -57,29 +68,38 @@ class RemoteMonitorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val app = application as AkhTermApp
         val creds = app.repository.credentials.value
-
-        if (intent?.action == ACTION_STOP || creds == null || !app.preferences.backgroundMonitorEnabled.value) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        val hostLabel = creds?.hostName ?: "AkhTerm"
 
         val initialNotification = app.notificationHelper.buildConnectionNotification(
-            hostName = creds.hostName,
+            hostName = hostLabel,
             connectionState = app.repository.connectionState.value,
             totalPanes = app.repository.status.value?.panes?.size ?: 0,
             waitingPanes = app.repository.status.value?.panes?.count { it.state == PaneState.WAITING } ?: 0,
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NotificationHelper.NOTIFICATION_ID_FOREGROUND,
-                initialNotification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
-        } else {
-            startForeground(NotificationHelper.NOTIFICATION_ID_FOREGROUND, initialNotification)
+        val startedFg = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NotificationHelper.NOTIFICATION_ID_FOREGROUND,
+                    initialNotification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                )
+            } else {
+                startForeground(NotificationHelper.NOTIFICATION_ID_FOREGROUND, initialNotification)
+            }
+        }.isSuccess
+        if (!startedFg) {
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
 
-        if (intent?.action == ACTION_RECONNECT || activeEventSource.get() == null) {
+        if (intent?.action == ACTION_STOP || creds == null || !app.preferences.backgroundMonitorEnabled.value) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+
+        val credsKey = "${creds.deviceId}@${creds.baseUrl}"
+        val credsChanged = activeCredsKey != null && activeCredsKey != credsKey
+        if (intent?.action == ACTION_RECONNECT || credsChanged || activeEventSource.get() == null) {
             reconnectAttempt.set(0)
             connectNow()
         }
@@ -87,10 +107,39 @@ class RemoteMonitorService : Service() {
         return START_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        synchronized(connectionLock) {
+            destroyed = true
+            connectionGen += 1
+            reconnectJob?.cancel()
+            reconnectJob = null
+            activeEventSource.getAndSet(null)?.cancel()
+        }
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
-        reconnectJob?.cancel()
-        activeEventSource.getAndSet(null)?.cancel()
+        val app = application as AkhTermApp
+        synchronized(connectionLock) {
+            destroyed = true
+            connectionGen += 1
+            reconnectJob?.cancel()
+            reconnectJob = null
+            activeEventSource.getAndSet(null)?.cancel()
+        }
         unregisterNetworkMonitor()
+        val pendingAlerts = synchronized(notifiedWaitingPanes) {
+            val copy = notifiedWaitingPanes.toList()
+            notifiedWaitingPanes.clear()
+            copy
+        }
+        for (paneId in pendingAlerts) {
+            app.notificationHelper.cancelAlertForPane(paneId)
+        }
+        runCatching {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.cancel(NotificationHelper.NOTIFICATION_ID_FOREGROUND)
+        }
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -102,8 +151,15 @@ class RemoteMonitorService : Service() {
             return
         }
 
-        reconnectJob?.cancel()
-        activeEventSource.getAndSet(null)?.cancel()
+        val gen: Long
+        synchronized(connectionLock) {
+            if (destroyed) return
+            gen = ++connectionGen
+            activeCredsKey = "${creds.deviceId}@${creds.baseUrl}"
+            reconnectJob?.cancel()
+            reconnectJob = null
+            activeEventSource.getAndSet(null)?.cancel()
+        }
 
         val nextState = if (reconnectAttempt.get() == 0) {
             ConnectionState.CONNECTING
@@ -114,8 +170,10 @@ class RemoteMonitorService : Service() {
         updateForegroundNotification(creds.hostName, nextState, app.repository.status.value)
 
         val listener = object : EventSourceListener() {
+            private fun isCurrent(): Boolean = !destroyed && connectionGen == gen
+
             override fun onOpen(eventSource: EventSource, response: Response) {
-                if (activeEventSource.get() !== eventSource) return
+                if (!isCurrent()) return
                 reconnectAttempt.set(0)
                 app.repository.updateConnectionState(ConnectionState.CONNECTED)
                 updateForegroundNotification(creds.hostName, ConnectionState.CONNECTED, app.repository.status.value)
@@ -127,7 +185,7 @@ class RemoteMonitorService : Service() {
                 type: String?,
                 data: String,
             ) {
-                if (activeEventSource.get() !== eventSource) return
+                if (!isCurrent()) return
                 when (type) {
                     "snapshot" -> {
                         val snapshot = runCatching {
@@ -154,9 +212,9 @@ class RemoteMonitorService : Service() {
             }
 
             override fun onClosed(eventSource: EventSource) {
-                if (activeEventSource.get() !== eventSource) return
+                if (!isCurrent()) return
                 activeEventSource.compareAndSet(eventSource, null)
-                scheduleReconnect("Stream closed")
+                scheduleReconnect("Stream closed", gen)
             }
 
             override fun onFailure(
@@ -164,7 +222,7 @@ class RemoteMonitorService : Service() {
                 t: Throwable?,
                 response: Response?,
             ) {
-                if (activeEventSource.get() !== eventSource) return
+                if (!isCurrent()) return
                 activeEventSource.compareAndSet(eventSource, null)
 
                 if (response?.code == 401) {
@@ -175,15 +233,25 @@ class RemoteMonitorService : Service() {
                     updateForegroundNotification(creds.hostName, ConnectionState.UNAUTHORIZED, null)
                     return
                 }
-                scheduleReconnect(t?.message ?: response?.let { "HTTP ${it.code}" } ?: "Disconnected")
+                scheduleReconnect(t?.message ?: response?.let { "HTTP ${it.code}" } ?: "Disconnected", gen)
             }
         }
 
         val eventSource = app.repository.openGlobalEventStream(listener)
         if (eventSource == null) {
             stopSelf()
-        } else {
-            activeEventSource.set(eventSource)
+            return
+        }
+        var stale = false
+        synchronized(connectionLock) {
+            if (destroyed || connectionGen != gen) {
+                stale = true
+            } else {
+                activeEventSource.getAndSet(eventSource)?.cancel()
+            }
+        }
+        if (stale) {
+            eventSource.cancel()
         }
     }
 
@@ -228,21 +296,30 @@ class RemoteMonitorService : Service() {
         }
     }
 
-    private fun scheduleReconnect(reason: String) {
+    private fun scheduleReconnect(reason: String, expectedGen: Long) {
         val app = application as AkhTermApp
         val creds = app.repository.credentials.value ?: run {
             stopSelf()
             return
         }
-        val attempt = reconnectAttempt.getAndIncrement()
-        val delayMs = computeBackoffMs(attempt)
-        app.repository.updateConnectionState(ConnectionState.RECONNECTING, reason)
-        updateForegroundNotification(creds.hostName, ConnectionState.RECONNECTING, app.repository.status.value)
-
-        reconnectJob?.cancel()
-        reconnectJob = serviceScope.launch {
-            delay(delayMs)
-            connectNow()
+        synchronized(connectionLock) {
+            if (destroyed || connectionGen != expectedGen) return
+            app.repository.updateConnectionState(ConnectionState.RECONNECTING, reason)
+            updateForegroundNotification(creds.hostName, ConnectionState.RECONNECTING, app.repository.status.value)
+            if (!hasNetwork) {
+                reconnectJob?.cancel()
+                reconnectJob = null
+                return
+            }
+            val attempt = reconnectAttempt.getAndIncrement()
+            val delayMs = computeBackoffMs(attempt)
+            reconnectJob?.cancel()
+            reconnectJob = serviceScope.launch {
+                delay(delayMs)
+                if (!destroyed && connectionGen == expectedGen && hasNetwork) {
+                    connectNow()
+                }
+            }
         }
     }
 
@@ -251,6 +328,7 @@ class RemoteMonitorService : Service() {
         connectionState: ConnectionState,
         snapshot: RemoteStatusResponse?,
     ) {
+        if (destroyed) return
         val app = application as AkhTermApp
         val total = snapshot?.panes?.size ?: 0
         val waiting = snapshot?.panes?.count { it.state == PaneState.WAITING } ?: 0
@@ -272,9 +350,10 @@ class RemoteMonitorService : Service() {
                 val handle = network.networkHandle
                 val previous = lastActiveNetworkHandle
                 lastActiveNetworkHandle = handle
+                hasNetwork = true
                 val app = application as AkhTermApp
                 val state = app.repository.connectionState.value
-                if (state == ConnectionState.UNAUTHORIZED) return
+                if (state == ConnectionState.UNAUTHORIZED || destroyed) return
                 // Reconnect immediately on network switch (Wi-Fi <-> Cellular/VPN) or recovery
                 if (previous != null && previous != handle || activeEventSource.get() == null) {
                     reconnectAttempt.set(0)
@@ -284,11 +363,37 @@ class RemoteMonitorService : Service() {
                 }
             }
 
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                if (destroyed) return
+                val sig = "${network.networkHandle}:${linkProperties.interfaceName}:${linkProperties.linkAddresses.joinToString(",")}"
+                val prev = lastLinkSignature
+                lastLinkSignature = sig
+                hasNetwork = true
+                val app = application as AkhTermApp
+                if (prev != null && prev != sig && app.repository.connectionState.value != ConnectionState.UNAUTHORIZED) {
+                    reconnectAttempt.set(0)
+                    serviceScope.launch {
+                        connectNow()
+                    }
+                }
+            }
+
             override fun onLost(network: Network) {
                 if (lastActiveNetworkHandle == network.networkHandle) {
+                    lastActiveNetworkHandle = null
+                    lastLinkSignature = null
+                    val stillOnline = cm.activeNetwork != null
+                    hasNetwork = stillOnline
+                    synchronized(connectionLock) {
+                        if (!stillOnline) {
+                            reconnectJob?.cancel()
+                            reconnectJob = null
+                        }
+                        activeEventSource.getAndSet(null)?.cancel()
+                    }
                     val app = application as AkhTermApp
                     val creds = app.repository.credentials.value ?: return
-                    if (app.repository.connectionState.value != ConnectionState.UNAUTHORIZED) {
+                    if (!destroyed && app.repository.connectionState.value != ConnectionState.UNAUTHORIZED) {
                         app.repository.updateConnectionState(ConnectionState.RECONNECTING)
                         updateForegroundNotification(
                             creds.hostName,
@@ -326,7 +431,7 @@ class RemoteMonitorService : Service() {
             val intent = Intent(context, RemoteMonitorService::class.java).apply {
                 action = if (reconnect) ACTION_RECONNECT else ACTION_START
             }
-            ContextCompat.startForegroundService(context, intent)
+            runCatching { ContextCompat.startForegroundService(context, intent) }
         }
 
         fun stop(context: Context) {

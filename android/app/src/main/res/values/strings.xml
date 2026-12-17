@@ -150,6 +150,8 @@
     <string name="pane_diff_empty">Working tree is clean</string>
     <string name="pane_undo_cp">Undo CP</string>
     <string name="pane_undo_cp_ok">Restored %1$s</string>
+    <string name="pane_undo_cp_confirm_title">Restore previous checkpoint?</string>
+    <string name="pane_undo_cp_confirm_body">This reverts the workspace in this pane back to the latest Git checkpoint.</string>
     <string name="pane_close">Close</string>
     <string name="pane_truncated">Diff output truncated</string>
     <string name="pane_artifacts">Artifacts</string>

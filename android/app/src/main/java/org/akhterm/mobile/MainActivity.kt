@@ -11,6 +11,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.akhterm.mobile.data.pairing.PairingPayload
@@ -37,7 +38,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        consumeIntent(intent)
+        if (savedInstanceState == null) {
+            consumeIntent(intent)
+        }
 
         val app = application as AkhTermApp
 
@@ -48,17 +51,51 @@ class MainActivity : ComponentActivity() {
             val targetPaneId by pendingPaneId.collectAsState()
             val deepLinkPayload by pendingDeepLink.collectAsState()
 
-            var route by remember {
-                mutableStateOf<AppRoute>(
-                    if (credentials == null) AppRoute.Pairing else AppRoute.Inbox,
-                )
+            var routeKind by rememberSaveable {
+                mutableStateOf(if (credentials == null) "pairing" else "inbox")
+            }
+            var routePaneId by rememberSaveable { mutableStateOf<String?>(null) }
+
+            fun navigateTo(next: AppRoute) {
+                when (next) {
+                    AppRoute.Pairing -> {
+                        routeKind = "pairing"
+                        routePaneId = null
+                    }
+                    AppRoute.Inbox -> {
+                        routeKind = "inbox"
+                        routePaneId = null
+                    }
+                    AppRoute.Settings -> {
+                        routeKind = "settings"
+                        routePaneId = null
+                    }
+                    is AppRoute.PaneDetail -> {
+                        routeKind = "pane"
+                        routePaneId = next.paneId
+                    }
+                }
             }
 
+            val route: AppRoute = when (routeKind) {
+                "pairing" -> AppRoute.Pairing
+                "settings" -> AppRoute.Settings
+                "pane" -> routePaneId?.let { AppRoute.PaneDetail(it) } ?: AppRoute.Inbox
+                else -> AppRoute.Inbox
+            }
+
+            var lastStartedCredsKey by remember { mutableStateOf<String?>(null) }
+
             // Sync foreground monitor service lifecycle with credentials & user preference
-            LaunchedEffect(credentials, bgMonitorEnabled) {
-                if (credentials != null && bgMonitorEnabled) {
-                    RemoteMonitorService.start(this@MainActivity)
+            LaunchedEffect(credentials?.deviceId, credentials?.baseUrl, bgMonitorEnabled) {
+                val cur = credentials
+                if (cur != null && bgMonitorEnabled) {
+                    val key = "${cur.deviceId}@${cur.baseUrl}"
+                    val changed = lastStartedCredsKey != null && lastStartedCredsKey != key
+                    lastStartedCredsKey = key
+                    RemoteMonitorService.start(this@MainActivity, reconnect = changed)
                 } else {
+                    lastStartedCredsKey = null
                     RemoteMonitorService.stop(this@MainActivity)
                 }
             }
@@ -66,9 +103,9 @@ class MainActivity : ComponentActivity() {
             // Ensure route stays valid when credentials appear/disappear
             LaunchedEffect(credentials) {
                 if (credentials == null && route !is AppRoute.Pairing) {
-                    route = AppRoute.Pairing
-                } else if (credentials != null && route is AppRoute.Pairing) {
-                    route = AppRoute.Inbox
+                    navigateTo(AppRoute.Pairing)
+                } else if (credentials != null && route is AppRoute.Pairing && deepLinkPayload == null) {
+                    navigateTo(AppRoute.Inbox)
                 }
             }
 
@@ -76,7 +113,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(targetPaneId, credentials) {
                 val paneId = targetPaneId
                 if (paneId != null && credentials != null) {
-                    route = AppRoute.PaneDetail(paneId)
+                    navigateTo(AppRoute.PaneDetail(paneId))
                     pendingPaneId.value = null
                 }
             }
@@ -84,7 +121,7 @@ class MainActivity : ComponentActivity() {
             // Deep link pairing forces PairingScreen even if already paired
             LaunchedEffect(deepLinkPayload) {
                 if (deepLinkPayload != null) {
-                    route = AppRoute.Pairing
+                    navigateTo(AppRoute.Pairing)
                 }
             }
 
@@ -99,7 +136,7 @@ class MainActivity : ComponentActivity() {
                                 if (app.preferences.backgroundMonitorEnabled.value) {
                                     RemoteMonitorService.start(this@MainActivity, reconnect = true)
                                 }
-                                route = AppRoute.Inbox
+                                navigateTo(AppRoute.Inbox)
                             },
                         )
                     }
@@ -107,32 +144,33 @@ class MainActivity : ComponentActivity() {
                     AppRoute.Inbox -> {
                         InboxScreen(
                             repository = app.repository,
-                            onOpenPane = { paneId -> route = AppRoute.PaneDetail(paneId) },
-                            onOpenSettings = { route = AppRoute.Settings },
+                            backgroundMonitorEnabled = bgMonitorEnabled,
+                            onOpenPane = { paneId -> navigateTo(AppRoute.PaneDetail(paneId)) },
+                            onOpenSettings = { navigateTo(AppRoute.Settings) },
                             onRepairNeeded = {
                                 RemoteMonitorService.stop(this@MainActivity)
                                 app.repository.clearLocalCredentials()
-                                route = AppRoute.Pairing
+                                navigateTo(AppRoute.Pairing)
                             },
                         )
                     }
 
                     is AppRoute.PaneDetail -> {
-                        BackHandler { route = AppRoute.Inbox }
+                        BackHandler { navigateTo(AppRoute.Inbox) }
                         PaneDetailScreen(
                             paneId = current.paneId,
                             repository = app.repository,
-                            onBack = { route = AppRoute.Inbox },
+                            onBack = { navigateTo(AppRoute.Inbox) },
                         )
                     }
 
                     AppRoute.Settings -> {
-                        BackHandler { route = AppRoute.Inbox }
+                        BackHandler { navigateTo(AppRoute.Inbox) }
                         SettingsScreen(
                             repository = app.repository,
                             preferences = app.preferences,
-                            onBack = { route = AppRoute.Inbox },
-                            onUnpaired = { route = AppRoute.Pairing },
+                            onBack = { navigateTo(AppRoute.Inbox) },
+                            onUnpaired = { navigateTo(AppRoute.Pairing) },
                         )
                     }
                 }

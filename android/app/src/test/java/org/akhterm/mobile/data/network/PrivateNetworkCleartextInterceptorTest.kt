@@ -65,6 +65,22 @@ class PrivateNetworkCleartextInterceptorTest {
     }
 
     @Test
+    fun allowsTailscaleIpv6UlaLinkLocalAndPrivateMappedOnHttp() {
+        val allowed = listOf(
+            "fd7a:115c:a1e0::1",
+            "[fd7a:115c:a1e0::1]",
+            "fc00::1",
+            "fe80::1%wlan0",
+            "::ffff:100.64.0.10",
+            "::ffff:192.168.1.5",
+        )
+        for (host in allowed) {
+            assertTrue("Expected allowed private IPv6: $host", PrivateNetworkCleartextInterceptor.isPrivateCleartextAllowed(host))
+        }
+        assertFalse(PrivateNetworkCleartextInterceptor.isPrivateCleartextAllowed("::ffff:8.8.8.8"))
+    }
+
+    @Test
     fun rejectsPublicIpsRangeBoundariesAndPublicDomainsOnHttp() {
         val rejected = listOf(
             "",

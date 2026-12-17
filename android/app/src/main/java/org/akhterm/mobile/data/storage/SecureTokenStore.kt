@@ -46,6 +46,7 @@ class SecureTokenStore(
     @Synchronized
     fun clear() {
         prefs.edit().remove(KEY_PAYLOAD).remove(KEY_PROFILES).apply()
+        deleteKeystoreAlias()
     }
 
     @Synchronized
@@ -54,10 +55,16 @@ class SecureTokenStore(
         if (encoded == null) {
             return listOfNotNull(load())
         }
-        val plaintext = decryptString(encoded) ?: return emptyList()
+        val plaintext = decryptString(encoded) ?: run {
+            prefs.edit().remove(KEY_PROFILES).apply()
+            return emptyList()
+        }
         return runCatching {
             RemoteJson.decodeFromString(ListSerializer(PairedCredentials.serializer()), plaintext)
-        }.getOrElse { emptyList() }
+        }.getOrElse {
+            prefs.edit().remove(KEY_PROFILES).apply()
+            emptyList()
+        }
     }
 
     @Synchronized
@@ -101,6 +108,15 @@ class SecureTokenStore(
     }
 
     private fun encryptString(plaintext: String): String {
+        return try {
+            encryptWithCurrentKey(plaintext)
+        } catch (_: Exception) {
+            deleteKeystoreAlias()
+            encryptWithCurrentKey(plaintext)
+        }
+    }
+
+    private fun encryptWithCurrentKey(plaintext: String): String {
         val bytes = plaintext.toByteArray(Charsets.UTF_8)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
@@ -110,6 +126,15 @@ class SecureTokenStore(
         System.arraycopy(iv, 0, combined, 0, iv.size)
         System.arraycopy(ciphertext, 0, combined, iv.size, ciphertext.size)
         return Base64.encodeToString(combined, Base64.NO_WRAP)
+    }
+
+    private fun deleteKeystoreAlias() {
+        runCatching {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (keyStore.containsAlias(KEY_ALIAS)) {
+                keyStore.deleteEntry(KEY_ALIAS)
+            }
+        }
     }
 
     private fun decryptString(encoded: String): String? {

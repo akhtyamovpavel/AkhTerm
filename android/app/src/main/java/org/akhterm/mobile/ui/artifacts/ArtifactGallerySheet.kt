@@ -88,9 +88,42 @@ import org.akhterm.mobile.ui.upload.AttachmentHelper
 
 private const val MAX_TEXT_PREVIEW_BYTES = 64 * 1024
 private const val MAX_THUMBS_CACHED = 30
+private const val MAX_DISK_CACHE_FILES = 60
 
 private fun artifactCacheKey(item: PaneArtifactInfo): String =
     "${item.id}:${item.mtimeUnix}:${item.bytes}"
+
+private fun artifactCacheFile(cacheDir: java.io.File, item: PaneArtifactInfo): java.io.File {
+    val dir = java.io.File(cacheDir, "artifacts").apply { mkdirs() }
+    val safeId = item.id.replace(Regex("[^a-zA-Z0-9_-]"), "")
+    return java.io.File(dir, "${safeId}_${item.mtimeUnix}_${item.bytes}.bin")
+}
+
+private suspend fun fetchArtifactCached(
+    cacheDir: java.io.File,
+    paneId: String,
+    item: PaneArtifactInfo,
+    repository: RemoteRepository,
+): Result<ByteArray> {
+    val file = artifactCacheFile(cacheDir, item)
+    val cached = withContext(Dispatchers.IO) {
+        if (file.isFile && file.length() == item.bytes) runCatching { file.readBytes() }.getOrNull() else null
+    }
+    if (cached != null) return Result.success(cached)
+    val downloaded = repository.downloadPaneArtifact(paneId, item.id)
+    downloaded.onSuccess { bytes ->
+        withContext(Dispatchers.IO) {
+            runCatching {
+                file.writeBytes(bytes)
+                val files = file.parentFile?.listFiles()?.sortedByDescending { it.lastModified() }.orEmpty()
+                if (files.size > MAX_DISK_CACHE_FILES) {
+                    files.drop(MAX_DISK_CACHE_FILES).forEach { it.delete() }
+                }
+            }
+        }
+    }
+    return downloaded
+}
 
 private fun safeUtf8Slice(bytes: ByteArray, maxBytes: Int): Pair<String, Boolean> {
     if (bytes.size <= maxBytes) return bytes.toString(Charsets.UTF_8) to false
@@ -212,7 +245,7 @@ fun ArtifactGallerySheet(
                                 if (item.isImage && !thumbCache.containsKey(key) && !failedThumbs.containsKey(key)) {
                                     LaunchedEffect(key) {
                                         thumbGate.withPermit {
-                                            repository.downloadPaneArtifact(paneId, item.id)
+                                            fetchArtifactCached(context.cacheDir, paneId, item, repository)
                                                 .onSuccess { raw ->
                                                     val bmp = withContext(Dispatchers.Default) {
                                                         AttachmentHelper.decodeSampledBitmap(raw, maxDimension = 256)?.asImageBitmap()
@@ -239,7 +272,7 @@ fun ArtifactGallerySheet(
                                         if (loadingId != null) return@ArtifactRowCard
                                         loadingId = item.id
                                         scope.launch {
-                                            repository.downloadPaneArtifact(paneId, item.id)
+                                            fetchArtifactCached(context.cacheDir, paneId, item, repository)
                                                 .onSuccess { bytes -> inspecting = item to bytes }
                                                 .onFailure { err ->
                                                     sheetSnackbar.showSnackbar(err.message ?: downloadErrText)

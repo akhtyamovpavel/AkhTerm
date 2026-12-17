@@ -44,7 +44,6 @@ fun QrScannerPreview(
     val latestCallback = rememberUpdatedState(onQrDetected)
     val latestEnabled = rememberUpdatedState(enabled)
 
-    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val previewView = remember {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
@@ -52,6 +51,7 @@ fun QrScannerPreview(
     }
 
     DisposableEffect(lifecycleOwner, previewView) {
+        val analysisExecutor = Executors.newSingleThreadExecutor()
         val providerFuture = ProcessCameraProvider.getInstance(context)
         val analyzer = QrFrameAnalyzer(
             isEnabled = { latestEnabled.value },
@@ -61,12 +61,16 @@ fun QrScannerPreview(
                 }
             },
         )
+        var disposed = false
         var boundProvider: ProcessCameraProvider? = null
+        var boundAnalysis: ImageAnalysis? = null
 
         providerFuture.addListener(
             {
+                if (disposed) return@addListener
                 runCatching {
                     val provider = providerFuture.get()
+                    if (disposed) return@runCatching
                     boundProvider = provider
                     val preview = Preview.Builder().build().also {
                         it.surfaceProvider = previewView.surfaceProvider
@@ -77,6 +81,7 @@ fun QrScannerPreview(
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
                         .also { it.setAnalyzer(analysisExecutor, analyzer) }
+                    boundAnalysis = imageAnalysis
 
                     provider.unbindAll()
                     provider.bindToLifecycle(
@@ -91,6 +96,8 @@ fun QrScannerPreview(
         )
 
         onDispose {
+            disposed = true
+            runCatching { boundAnalysis?.clearAnalyzer() }
             runCatching { boundProvider?.unbindAll() }
             analysisExecutor.shutdown()
         }

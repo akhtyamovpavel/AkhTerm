@@ -89,7 +89,7 @@ class RemoteApiClient(
     private val eventSourceFactory: EventSource.Factory = EventSources.createFactory(sseClient)
 
     suspend fun health(baseUrl: String): Result<HealthResponse> = executeRequest(
-        buildRequest(baseUrl, listOf("api", "v1", "health")) { get() },
+        { buildRequest(baseUrl, listOf("api", "v1", "health")) { get() } },
         HealthResponse.serializer(),
     )
 
@@ -102,13 +102,13 @@ class RemoteApiClient(
             PairRequest(code = code, deviceName = deviceName, platform = "android"),
         ).toRequestBody(JSON_MEDIA_TYPE)
         return executeRequest(
-            buildRequest(baseUrl, listOf("api", "v1", "pair")) { post(body) },
+            { buildRequest(baseUrl, listOf("api", "v1", "pair")) { post(body) } },
             PairResponse.serializer(),
         )
     }
 
     suspend fun getStatus(creds: PairedCredentials): Result<RemoteStatusResponse> = executeRequest(
-        buildRequest(creds.baseUrl, listOf("api", "v1", "status"), token = creds.token) { get() },
+        { buildRequest(creds.baseUrl, listOf("api", "v1", "status"), token = creds.token) { get() } },
         RemoteStatusResponse.serializer(),
     )
 
@@ -119,12 +119,14 @@ class RemoteApiClient(
     ): Result<PaneTailResponse> {
         val clamped = lines.coerceIn(1, 200)
         return executeRequest(
-            buildRequest(
-                creds.baseUrl,
-                listOf("api", "v1", "panes", paneId, "tail"),
-                query = mapOf("lines" to clamped.toString()),
-                token = creds.token,
-            ) { get() },
+            {
+                buildRequest(
+                    creds.baseUrl,
+                    listOf("api", "v1", "panes", paneId, "tail"),
+                    query = mapOf("lines" to clamped.toString()),
+                    token = creds.token,
+                ) { get() }
+            },
             PaneTailResponse.serializer(),
         )
     }
@@ -137,11 +139,13 @@ class RemoteApiClient(
         val body = RemoteJson.encodeToString(ApproveRequest(action = action))
             .toRequestBody(JSON_MEDIA_TYPE)
         return executeRequest(
-            buildRequest(
-                creds.baseUrl,
-                listOf("api", "v1", "panes", paneId, "approve"),
-                token = creds.token,
-            ) { post(body) },
+            {
+                buildRequest(
+                    creds.baseUrl,
+                    listOf("api", "v1", "panes", paneId, "approve"),
+                    token = creds.token,
+                ) { post(body) }
+            },
             ApproveResponse.serializer(),
         )
     }
@@ -155,11 +159,13 @@ class RemoteApiClient(
         val body = RemoteJson.encodeToString(SendPromptRequest(text = text, enter = enter))
             .toRequestBody(JSON_MEDIA_TYPE)
         return executeRequest(
-            buildRequest(
-                creds.baseUrl,
-                listOf("api", "v1", "panes", paneId, "send"),
-                token = creds.token,
-            ) { post(body) },
+            {
+                buildRequest(
+                    creds.baseUrl,
+                    listOf("api", "v1", "panes", paneId, "send"),
+                    token = creds.token,
+                ) { post(body) }
+            },
             SendPromptResponse.serializer(),
         )
     }
@@ -172,11 +178,13 @@ class RemoteApiClient(
         val body = RemoteJson.encodeToString(SendKeyRequest(key = key))
             .toRequestBody(JSON_MEDIA_TYPE)
         return executeRequest(
-            buildRequest(
-                creds.baseUrl,
-                listOf("api", "v1", "panes", paneId, "key"),
-                token = creds.token,
-            ) { post(body) },
+            {
+                buildRequest(
+                    creds.baseUrl,
+                    listOf("api", "v1", "panes", paneId, "key"),
+                    token = creds.token,
+                ) { post(body) }
+            },
             SendKeyResponse.serializer(),
         )
     }
@@ -187,11 +195,13 @@ class RemoteApiClient(
     ): Result<FocusResponse> {
         val emptyBody = "".toRequestBody(null)
         return executeRequest(
-            buildRequest(
-                creds.baseUrl,
-                listOf("api", "v1", "panes", paneId, "focus"),
-                token = creds.token,
-            ) { post(emptyBody) },
+            {
+                buildRequest(
+                    creds.baseUrl,
+                    listOf("api", "v1", "panes", paneId, "focus"),
+                    token = creds.token,
+                ) { post(emptyBody) }
+            },
             FocusResponse.serializer(),
         )
     }
@@ -199,31 +209,35 @@ class RemoteApiClient(
     suspend fun unpair(creds: PairedCredentials): Result<UnpairResponse> {
         val emptyBody = "".toRequestBody(null)
         return executeRequest(
-            buildRequest(
-                creds.baseUrl,
-                listOf("api", "v1", "unpair"),
-                token = creds.token,
-            ) { post(emptyBody) },
+            {
+                buildRequest(
+                    creds.baseUrl,
+                    listOf("api", "v1", "unpair"),
+                    token = creds.token,
+                ) { post(emptyBody) }
+            },
             UnpairResponse.serializer(),
             client = unpairClient,
         )
     }
 
     suspend fun healthV2(baseUrl: String): Result<HealthV2Response> = executeRequest(
-        buildRequest(baseUrl, listOf("api", "v2", "health")) { get() },
+        { buildRequest(baseUrl, listOf("api", "v2", "health")) { get() } },
         HealthV2Response.serializer(),
     )
 
     suspend fun listDevices(creds: PairedCredentials): Result<DevicesListResponse> = executeRequest(
-        buildRequest(creds.baseUrl, listOf("api", "v2", "devices"), token = creds.token) { get() },
+        { buildRequest(creds.baseUrl, listOf("api", "v2", "devices"), token = creds.token) { get() } },
         DevicesListResponse.serializer(),
     )
 
     suspend fun revokeDevice(creds: PairedCredentials, deviceId: String): Result<RevokeDeviceResponse> {
         val emptyBody = "".toRequestBody(null)
         return executeRequest(
-            buildRequest(creds.baseUrl, listOf("api", "v2", "devices", deviceId, "revoke"), token = creds.token) {
-                post(emptyBody)
+            {
+                buildRequest(creds.baseUrl, listOf("api", "v2", "devices", deviceId, "revoke"), token = creds.token) {
+                    post(emptyBody)
+                }
             },
             RevokeDeviceResponse.serializer(),
         )
@@ -232,7 +246,7 @@ class RemoteApiClient(
     suspend fun dispatchTask(creds: PairedCredentials, request: DispatchRequest): Result<DispatchResponse> {
         val body = RemoteJson.encodeToString(request).toRequestBody(JSON_MEDIA_TYPE)
         return executeRequest(
-            buildRequest(creds.baseUrl, listOf("api", "v2", "dispatch"), token = creds.token) { post(body) },
+            { buildRequest(creds.baseUrl, listOf("api", "v2", "dispatch"), token = creds.token) { post(body) } },
             DispatchResponse.serializer(),
         )
     }
@@ -240,26 +254,28 @@ class RemoteApiClient(
     suspend fun broadcastPrompt(creds: PairedCredentials, request: BroadcastRequest): Result<BroadcastResponse> {
         val body = RemoteJson.encodeToString(request).toRequestBody(JSON_MEDIA_TYPE)
         return executeRequest(
-            buildRequest(creds.baseUrl, listOf("api", "v2", "broadcast"), token = creds.token) { post(body) },
+            { buildRequest(creds.baseUrl, listOf("api", "v2", "broadcast"), token = creds.token) { post(body) } },
             BroadcastResponse.serializer(),
         )
     }
 
     suspend fun getPaneDiff(creds: PairedCredentials, paneId: String): Result<PaneDiffResponse> = executeRequest(
-        buildRequest(creds.baseUrl, listOf("api", "v2", "panes", paneId, "diff"), token = creds.token) { get() },
+        { buildRequest(creds.baseUrl, listOf("api", "v2", "panes", paneId, "diff"), token = creds.token) { get() } },
         PaneDiffResponse.serializer(),
     )
 
     suspend fun getPaneCheckpoints(creds: PairedCredentials, paneId: String): Result<CheckpointsResponse> = executeRequest(
-        buildRequest(creds.baseUrl, listOf("api", "v2", "panes", paneId, "checkpoints"), token = creds.token) { get() },
+        { buildRequest(creds.baseUrl, listOf("api", "v2", "panes", paneId, "checkpoints"), token = creds.token) { get() } },
         CheckpointsResponse.serializer(),
     )
 
     suspend fun undoPaneCheckpoint(creds: PairedCredentials, paneId: String): Result<UndoCheckpointResponse> {
         val emptyBody = "".toRequestBody(null)
         return executeRequest(
-            buildRequest(creds.baseUrl, listOf("api", "v2", "panes", paneId, "checkpoints", "undo"), token = creds.token) {
-                post(emptyBody)
+            {
+                buildRequest(creds.baseUrl, listOf("api", "v2", "panes", paneId, "checkpoints", "undo"), token = creds.token) {
+                    post(emptyBody)
+                }
             },
             UndoCheckpointResponse.serializer(),
         )
@@ -292,19 +308,18 @@ class RemoteApiClient(
         if (trimmedPrompt != null) {
             query["prompt"] = trimmedPrompt
         }
-        val request = runCatching {
-            buildRequest(
-                creds.baseUrl,
-                listOf("api", "v2", "panes", paneId, "upload"),
-                query = query,
-                token = creds.token,
-            ) {
-                header("X-Filename", fileName.replace(Regex("[^\\x20-\\x7E]"), "_"))
-                post(body)
-            }
-        }.getOrElse { return Result.failure(it) }
         return executeRequest(
-            request,
+            {
+                buildRequest(
+                    creds.baseUrl,
+                    listOf("api", "v2", "panes", paneId, "upload"),
+                    query = query,
+                    token = creds.token,
+                ) {
+                    header("X-Filename", fileName.replace(Regex("[^\\x20-\\x7E]"), "_"))
+                    post(body)
+                }
+            },
             UploadFileResponse.serializer(),
             client = uploadClient,
         )
@@ -313,12 +328,10 @@ class RemoteApiClient(
     suspend fun getPaneArtifacts(
         creds: PairedCredentials,
         paneId: String,
-    ): Result<PaneArtifactsResponse> {
-        val request = runCatching {
-            buildRequest(creds.baseUrl, listOf("api", "v2", "panes", paneId, "artifacts"), token = creds.token) { get() }
-        }.getOrElse { return Result.failure(it) }
-        return executeRequest(request, PaneArtifactsResponse.serializer())
-    }
+    ): Result<PaneArtifactsResponse> = executeRequest(
+        { buildRequest(creds.baseUrl, listOf("api", "v2", "panes", paneId, "artifacts"), token = creds.token) { get() } },
+        PaneArtifactsResponse.serializer(),
+    )
 
     suspend fun downloadPaneArtifact(
         creds: PairedCredentials,
@@ -372,7 +385,7 @@ class RemoteApiClient(
         paneId: String? = null,
         lastEventId: Long? = null,
         listener: EventSourceListener,
-    ): EventSource {
+    ): EventSource? = runCatching {
         val query = if (paneId.isNullOrBlank()) emptyMap() else mapOf("pane_id" to paneId)
         val request = buildRequest(
             creds.baseUrl,
@@ -387,8 +400,8 @@ class RemoteApiClient(
             }
             get()
         }
-        return eventSourceFactory.newEventSource(request, listener)
-    }
+        eventSourceFactory.newEventSource(request, listener)
+    }.getOrNull()
 
     private fun buildRequest(
         baseUrl: String,
@@ -428,11 +441,12 @@ class RemoteApiClient(
     }
 
     private suspend fun <T> executeRequest(
-        request: Request,
+        requestBuilder: () -> Request,
         serializer: KSerializer<T>,
         client: OkHttpClient = restClient,
     ): Result<T> = withContext(Dispatchers.IO) {
         try {
+            val request = requestBuilder()
             client.newCall(request).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
@@ -458,8 +472,13 @@ class RemoteApiClient(
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val OCTET_STREAM_MEDIA_TYPE = "application/octet-stream".toMediaType()
 
-        fun defaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .addInterceptor(PrivateNetworkCleartextInterceptor())
-            .build()
+        fun defaultOkHttpClient(): OkHttpClient {
+            val cleartextGuard = PrivateNetworkCleartextInterceptor()
+            return OkHttpClient.Builder()
+                .followSslRedirects(false)
+                .addInterceptor(cleartextGuard)
+                .addNetworkInterceptor(cleartextGuard)
+                .build()
+        }
     }
 }

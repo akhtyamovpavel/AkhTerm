@@ -31,6 +31,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,7 +47,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 import org.akhterm.mobile.R
 import org.akhterm.mobile.data.model.ThemeMode
@@ -79,24 +84,38 @@ fun SettingsScreen(
     val themeMode by preferences.themeMode.collectAsState()
     val bgMonitorEnabled by preferences.backgroundMonitorEnabled.collectAsState()
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     var showUnpairDialog by remember { mutableStateOf(false) }
+    var askedNotifOnce by remember { mutableStateOf(false) }
 
-    var hasNotifPermission by remember {
-        mutableStateOf(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS,
-                ) == PackageManager.PERMISSION_GRANTED
-            } else {
-                true
-            },
-        )
+    fun checkNotifAllowed(): Boolean {
+        val systemEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        if (!systemEnabled) return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    var hasNotifPermission by remember { mutableStateOf(checkNotifAllowed()) }
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotifPermission = checkNotifAllowed()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
     val notifLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        hasNotifPermission = granted
+        askedNotifOnce = true
+        hasNotifPermission = granted && NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
     Scaffold(
@@ -245,7 +264,7 @@ fun SettingsScreen(
                         ZincCompactActionButton(
                             text = stringResource(R.string.inbox_notifications_enable),
                             onClick = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedNotifOnce) {
                                     notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 } else {
                                     val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
@@ -325,9 +344,7 @@ fun SettingsScreen(
                     onClick = {
                         showUnpairDialog = false
                         RemoteMonitorService.stop(context)
-                        scope.launch {
-                            repository.unpair()
-                        }
+                        repository.unpair()
                         onUnpaired()
                     },
                 )

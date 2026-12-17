@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -69,11 +70,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,6 +96,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.akhterm.mobile.R
 import org.akhterm.mobile.data.model.ApprovalAction
+import org.akhterm.mobile.data.model.ConnectionState
 import org.akhterm.mobile.data.model.PaneArtifactInfo
 import org.akhterm.mobile.data.model.PaneDiffResponse
 import org.akhterm.mobile.data.model.PaneState
@@ -153,7 +157,11 @@ fun PaneDetailScreen(
 
     var tail by remember(paneId) { mutableStateOf<PaneTailResponse?>(null) }
     var diffDialog by remember(paneId) { mutableStateOf<PaneDiffResponse?>(null) }
+    var showUndoCpConfirm by remember(paneId) { mutableStateOf(false) }
+    var isUndoingCp by remember(paneId) { mutableStateOf(false) }
     var sseFailed by remember(paneId) { mutableStateOf(false) }
+    var streamEpoch by remember(paneId) { mutableIntStateOf(0) }
+    var unauthorized by remember(paneId) { mutableStateOf(false) }
     var paneMissing by remember(paneId) { mutableStateOf(false) }
     var autoScroll by rememberSaveable { mutableStateOf(true) }
     var wrapMode by rememberSaveable { mutableStateOf(true) }
@@ -226,10 +234,14 @@ fun PaneDetailScreen(
             .onSuccess { fetched ->
                 tail = fetched
                 paneMissing = false
+                unauthorized = false
             }
             .onFailure { err ->
                 if (err is ApiException && err.httpCode == 404) {
                     paneMissing = true
+                } else if (err is ApiException && err.httpCode == 401) {
+                    unauthorized = true
+                    repository.updateConnectionState(ConnectionState.UNAUTHORIZED, "HTTP 401 Unauthorized")
                 }
             }
     }
@@ -370,36 +382,50 @@ fun PaneDetailScreen(
         refreshArtifacts()
     }
 
-    DisposableEffect(paneId) {
-        val stream = repository.openPaneTailStream(
-            paneId = paneId,
-            onTail = { incoming ->
-                scope.launch(Dispatchers.Main) {
-                    sseFailed = false
-                    paneMissing = false
-                    tail = incoming
-                }
-            },
-            onError = { _, code ->
-                scope.launch(Dispatchers.Main) {
-                    if (code == 404) {
-                        paneMissing = true
-                    } else {
-                        sseFailed = true
+    DisposableEffect(paneId, streamEpoch) {
+        if (unauthorized || paneMissing) {
+            onDispose {}
+        } else {
+            val stream = repository.openPaneTailStream(
+                paneId = paneId,
+                onTail = { incoming ->
+                    scope.launch(Dispatchers.Main) {
+                        sseFailed = false
+                        paneMissing = false
+                        tail = incoming
                     }
-                }
-            },
-        )
-        onDispose {
-            stream?.cancel()
+                },
+                onError = { _, code ->
+                    scope.launch(Dispatchers.Main) {
+                        when (code) {
+                            404 -> paneMissing = true
+                            401 -> {
+                                unauthorized = true
+                                repository.updateConnectionState(ConnectionState.UNAUTHORIZED, "HTTP 401 Unauthorized")
+                            }
+                            else -> sseFailed = true
+                        }
+                    }
+                },
+            )
+            onDispose {
+                stream?.cancel()
+            }
         }
     }
 
-    LaunchedEffect(paneId, sseFailed) {
-        if (!sseFailed) return@LaunchedEffect
-        while (isActive && sseFailed && !paneMissing) {
+    LaunchedEffect(paneId, sseFailed, unauthorized, paneMissing) {
+        if (!sseFailed || unauthorized || paneMissing) return@LaunchedEffect
+        var ticks = 0
+        while (isActive && sseFailed && !unauthorized && !paneMissing) {
             delay(3_000L)
             fetchTailOnce()
+            ticks += 1
+            if (ticks % 2 == 0 && !unauthorized && !paneMissing) {
+                sseFailed = false
+                streamEpoch += 1
+                break
+            }
         }
     }
 
@@ -408,7 +434,7 @@ fun PaneDetailScreen(
         TerminalLineFormatter.formatLines(rawLines, wrapMode = wrapMode)
     }
     val currentState = tail?.state ?: summary?.state ?: PaneState.IDLE
-    val currentSnippet = tail?.approvalSnippet ?: summary?.approvalSnippet
+    val currentSnippet = if (tail != null) tail?.approvalSnippet else summary?.approvalSnippet
 
     LaunchedEffect(paneId, currentState) {
         if (currentState == PaneState.DONE || currentState == PaneState.WAITING) {
@@ -416,9 +442,24 @@ fun PaneDetailScreen(
         }
     }
 
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val atBottom = info.totalItemsCount == 0 || lastVisible >= info.totalItemsCount - 2
+            listState.isScrollInProgress to atBottom
+        }.collect { (scrolling, atBottom) ->
+            if (scrolling && !atBottom && autoScroll) {
+                autoScroll = false
+            } else if (!scrolling && atBottom && !autoScroll && listState.layoutInfo.totalItemsCount > 0) {
+                autoScroll = true
+            }
+        }
+    }
+
     LaunchedEffect(tail?.seq, displayItems.size, autoScroll) {
-        if (autoScroll && displayItems.isNotEmpty()) {
-            listState.animateScrollToItem(displayItems.lastIndex)
+        if (autoScroll && displayItems.isNotEmpty() && !listState.isScrollInProgress) {
+            listState.scrollToItem(displayItems.lastIndex)
         }
     }
 
@@ -647,17 +688,8 @@ fun PaneDetailScreen(
                                     },
                                     onClick = {
                                         overflowExpanded = false
-                                        scope.launch {
-                                            repository.undoPaneCheckpoint(paneId)
-                                                .onSuccess { res ->
-                                                    snackbarHostState.showSnackbar(
-                                                        context.getString(R.string.pane_undo_cp_ok, res.shortSha),
-                                                    )
-                                                    fetchTailOnce()
-                                                }
-                                                .onFailure { err ->
-                                                    err.message?.let { snackbarHostState.showSnackbar(it) }
-                                                }
+                                        if (!isUndoingCp) {
+                                            showUndoCpConfirm = true
                                         }
                                     },
                                 )
@@ -798,7 +830,7 @@ fun PaneDetailScreen(
             }
 
             // Focused approval dock
-            if (currentState == PaneState.WAITING || !currentSnippet.isNullOrBlank()) {
+            if (currentState == PaneState.WAITING) {
                 val approvalShape = RoundedCornerShape(10.dp)
                 Row(
                     modifier = Modifier
@@ -1091,7 +1123,7 @@ fun PaneDetailScreen(
                 )
             },
             text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Column {
                     if (diff.truncated) {
                         Text(
                             text = stringResource(R.string.pane_truncated),
@@ -1100,37 +1132,47 @@ fun PaneDetailScreen(
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
                     }
-                    val diffLines = remember(diff.diff) {
-                        diff.diff.ifBlank { "" }.lines()
+                    val renderedLines = remember(diff.diff, diff.files) {
+                        when {
+                            diff.diff.isNotBlank() -> diff.diff.lines()
+                            diff.files.isNotEmpty() -> diff.files
+                            else -> emptyList()
+                        }
                     }
                     SelectionContainer {
-                        if (diff.diff.isBlank()) {
+                        if (renderedLines.isEmpty()) {
                             Text(
                                 text = stringResource(R.string.pane_diff_empty),
                                 style = TerminalMonoStyle,
                                 color = colors.textSecondary,
                             )
                         } else {
-                            Column(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(max = 380.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(colors.terminalBackground)
-                                    .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                                    .horizontalScroll(rememberScrollState()),
                             ) {
-                                diffLines.forEach { line ->
-                                    val lineColor = when {
-                                        line.startsWith("+") && !line.startsWith("+++") -> colors.done
-                                        line.startsWith("-") && !line.startsWith("---") -> colors.error
-                                        line.startsWith("@@") -> colors.working
-                                        else -> colors.terminalText
+                                LazyColumn(
+                                    contentPadding = PaddingValues(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                                ) {
+                                    itemsIndexed(renderedLines) { _, line ->
+                                        val lineColor = when {
+                                            line.startsWith("+") && !line.startsWith("+++") -> colors.done
+                                            line.startsWith("-") && !line.startsWith("---") -> colors.error
+                                            line.startsWith("@@") -> colors.working
+                                            else -> colors.terminalText
+                                        }
+                                        Text(
+                                            text = line,
+                                            style = TerminalMonoStyle,
+                                            color = lineColor,
+                                            softWrap = false,
+                                        )
                                     }
-                                    Text(
-                                        text = line,
-                                        style = TerminalMonoStyle,
-                                        color = lineColor,
-                                    )
                                 }
                             }
                         }
@@ -1142,6 +1184,68 @@ fun PaneDetailScreen(
                     Text(
                         text = stringResource(R.string.pane_close),
                         color = colors.textPrimary,
+                    )
+                }
+            },
+        )
+    }
+
+    if (showUndoCpConfirm) {
+        AlertDialog(
+            onDismissRequest = { if (!isUndoingCp) showUndoCpConfirm = false },
+            containerColor = colors.surface,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
+            title = {
+                Text(
+                    text = stringResource(R.string.pane_undo_cp_confirm_title),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.pane_undo_cp_confirm_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isUndoingCp,
+                    onClick = { showUndoCpConfirm = false },
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_cancel),
+                        color = colors.textSecondary,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isUndoingCp,
+                    onClick = {
+                        showUndoCpConfirm = false
+                        isUndoingCp = true
+                        scope.launch {
+                            try {
+                                repository.undoPaneCheckpoint(paneId)
+                                    .onSuccess { res ->
+                                        snackbarHostState.showSnackbar(
+                                            context.getString(R.string.pane_undo_cp_ok, res.shortSha),
+                                        )
+                                        fetchTailOnce()
+                                    }
+                                    .onFailure { err ->
+                                        err.message?.let { snackbarHostState.showSnackbar(it) }
+                                    }
+                            } finally {
+                                isUndoingCp = false
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        text = stringResource(R.string.pane_undo_cp),
+                        color = colors.error,
                     )
                 }
             },
