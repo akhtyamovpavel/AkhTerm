@@ -1,4 +1,11 @@
-//! Zero-dependency Linux system monitor reading `/proc` and `/sys/class/power_supply`.
+//! Zero-dependency Linux system monitor reading `/proc`, `/sys/class/power_supply`, and `statvfs64`.
+
+#[path = "sys_disk.rs"]
+mod sys_disk;
+pub use sys_disk::{
+    disk_alert, format_disk_pill, format_disk_popover_rows, format_disk_trigger_banner,
+    read_live_disk, DiskInfo,
+};
 
 use std::collections::HashSet;
 use std::fs;
@@ -62,7 +69,7 @@ pub enum AlertLevel { #[default] Normal, Warn, Hot }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SysSnapshot {
     pub cpu: Option<CpuUsage>, pub load: Option<LoadAvg>, pub mem: Option<MemInfo>,
-    pub tab_rss_kib: Option<u64>, pub battery: Option<BatteryInfo>,
+    pub tab_rss_kib: Option<u64>, pub disk: Option<DiskInfo>, pub battery: Option<BatteryInfo>,
 }
 
 pub fn parse_proc_stat(content: &str) -> Option<CpuTick> {
@@ -337,6 +344,7 @@ pub fn read_live_battery() -> Option<BatteryInfo> {
 pub struct SysSampler {
     prev_cpu: Option<CpuTick>,
     last_sample: Option<Instant>,
+    last_disk_alert: AlertLevel,
     snapshot: SysSnapshot,
 }
 
@@ -348,9 +356,15 @@ impl Default for SysSampler {
 
 impl SysSampler {
     pub fn new() -> Self {
-        let mut s = Self { prev_cpu: read_live_cpu_tick(), last_sample: None, snapshot: SysSnapshot::default() };
+        let mut s = Self {
+            prev_cpu: read_live_cpu_tick(),
+            last_sample: None,
+            last_disk_alert: AlertLevel::Normal,
+            snapshot: SysSnapshot::default(),
+        };
         s.snapshot.load = read_live_loadavg();
         s.snapshot.mem = read_live_meminfo();
+        s.snapshot.disk = read_live_disk(None);
         s.snapshot.battery = read_live_battery();
         s
     }
@@ -359,20 +373,39 @@ impl SysSampler {
         &self.snapshot
     }
 
-    pub fn sample_if_due(&mut self, now: Instant, min_interval: Duration, focus_pids: &[i32]) -> bool {
+    pub fn sample_if_due_in(
+        &mut self,
+        now: Instant,
+        min_interval: Duration,
+        focus_pids: &[i32],
+        focus_cwd: Option<&str>,
+    ) -> bool {
         if self.last_sample.is_some_and(|t| now.saturating_duration_since(t) < min_interval) {
             return false;
         }
-        self.sample_at(now, focus_pids);
+        self.sample_at(now, focus_pids, focus_cwd);
         true
     }
 
+    #[cfg(test)]
     pub fn sample_now(&mut self, focus_pids: &[i32]) -> &SysSnapshot {
-        self.sample_at(Instant::now(), focus_pids);
+        self.sample_now_in(focus_pids, None)
+    }
+
+    pub fn sample_now_in(&mut self, focus_pids: &[i32], focus_cwd: Option<&str>) -> &SysSnapshot {
+        self.sample_at(Instant::now(), focus_pids, focus_cwd);
         &self.snapshot
     }
 
-    fn sample_at(&mut self, now: Instant, focus_pids: &[i32]) {
+    pub fn take_disk_alert_transition(&mut self) -> Option<(DiskInfo, AlertLevel)> {
+        let disk = self.snapshot.disk?;
+        let next = disk_alert(Some(disk));
+        let escalated = next > self.last_disk_alert && next != AlertLevel::Normal;
+        self.last_disk_alert = next;
+        escalated.then_some((disk, next))
+    }
+
+    fn sample_at(&mut self, now: Instant, focus_pids: &[i32], focus_cwd: Option<&str>) {
         self.last_sample = Some(now);
         if let Some(curr) = read_live_cpu_tick() {
             if let Some(prev) = self.prev_cpu {
@@ -385,6 +418,7 @@ impl SysSampler {
         self.snapshot.load = read_live_loadavg();
         self.snapshot.mem = read_live_meminfo();
         self.snapshot.tab_rss_kib = sum_proc_trees_rss_kib(focus_pids);
+        self.snapshot.disk = read_live_disk(focus_cwd);
         self.snapshot.battery = read_live_battery();
     }
 }
@@ -417,6 +451,7 @@ pub fn battery_alert(bat: Option<BatteryInfo>) -> AlertLevel {
 pub fn alert_level(snap: &SysSnapshot) -> AlertLevel {
     cpu_alert(snap.cpu)
         .max(ram_alert(snap.mem))
+        .max(disk_alert(snap.disk))
         .max(battery_alert(snap.battery))
 }
 
@@ -469,13 +504,16 @@ fn format_battery_pill(bat: BatteryInfo) -> String {
 }
 
 pub fn format_pill_label(snap: &SysSnapshot) -> String {
-    let mut parts = Vec::with_capacity(3);
+    let mut parts = Vec::with_capacity(4);
     match snap.cpu {
         Some(c) => parts.push(format!("CPU {:.0}%", c.total_pct)),
         None => parts.push("CPU --%".to_owned()),
     }
     if let Some(m) = snap.mem {
         parts.push(format!("RAM {}", format_ram_compact(m)));
+    }
+    if let Some(d) = snap.disk {
+        parts.push(format_disk_pill(d));
     }
     if let Some(b) = snap.battery {
         parts.push(format_battery_pill(b));
@@ -598,7 +636,7 @@ SwapFree:        6291456 kB
     fn base_snap() -> SysSnapshot {
         let mem = MemInfo { mem_total_kib: 33_554_432, mem_available_kib: 18_664_652, swap_total_kib: 0, swap_free_kib: 0 };
         let bat = BatteryInfo { capacity_pct: 82, state: BatteryState::Discharging, power_watts: Some(14.8), eta_minutes: Some(195), health_pct: Some(90.0) };
-        SysSnapshot { cpu: Some(CpuUsage { total_pct: 18.0, user_pct: 12.0, sys_pct: 6.0, iowait_pct: 0.0 }), load: None, mem: Some(mem), tab_rss_kib: None, battery: Some(bat) }
+        SysSnapshot { cpu: Some(CpuUsage { total_pct: 18.0, user_pct: 12.0, sys_pct: 6.0, iowait_pct: 0.0 }), load: None, mem: Some(mem), tab_rss_kib: None, disk: None, battery: Some(bat) }
     }
 
     #[test]

@@ -774,7 +774,7 @@ pub mod i18n_text {
     pub const PORTS_TUNNELS_RESTORED: UiText = UiText::new(c"Восстановлено туннелей:", c"Restored tunnels:");
     pub const PORTS_TUNNELS_NONE_TO_RESTORE: UiText = UiText::new(c"Все закреплённые туннели уже активны", c"All pinned tunnels are already active");
 
-    pub const SYS_MON_TIP: UiText = UiText::new(c"Системный монитор: CPU, RAM и питание", c"System monitor: CPU, RAM and power");
+    pub const SYS_MON_TIP: UiText = UiText::new(c"Системный монитор: CPU, RAM, диск и питание", c"System monitor: CPU, RAM, disk and power");
     pub fn sys_mon_tip() -> &'static CStr { SYS_MON_TIP.cstr() }
     pub const SYS_MON_TITLE: UiText = UiText::new(c"Системный монитор", c"System Monitor");
     pub fn sys_mon_title() -> &'static CStr { SYS_MON_TITLE.cstr() }
@@ -792,6 +792,12 @@ pub mod i18n_text {
     pub fn sys_mon_swap_off() -> &'static str { SYS_MON_SWAP_OFF.as_str() }
     pub const SYS_MON_TAB_RSS: UiText = UiText::new(c"Память вкладки", c"Tab RSS");
     pub fn sys_mon_tab_rss() -> &'static CStr { SYS_MON_TAB_RSS.cstr() }
+    pub const SYS_MON_DISK: UiText = UiText::new(c"Диск", c"Disk");
+    pub fn sys_mon_disk() -> &'static CStr { SYS_MON_DISK.cstr() }
+    pub const SYS_MON_DISK_USED: UiText = UiText::new(c"Занято", c"Used");
+    pub fn sys_mon_disk_used() -> &'static CStr { SYS_MON_DISK_USED.cstr() }
+    pub const SYS_MON_DISK_FREE: UiText = UiText::new(c"свободно", c"free");
+    pub fn sys_mon_disk_free() -> &'static str { SYS_MON_DISK_FREE.as_str() }
     pub const SYS_MON_BATTERY: UiText = UiText::new(c"Батарея", c"Battery");
     pub fn sys_mon_battery() -> &'static CStr { SYS_MON_BATTERY.cstr() }
     pub const SYS_MON_POWER: UiText = UiText::new(c"Мощность", c"Power draw");
@@ -1207,6 +1213,7 @@ mod tests {
             i18n_text::SYS_MON_TIP, i18n_text::SYS_MON_TITLE, i18n_text::SYS_MON_CPU,
             i18n_text::SYS_MON_CPU_DETAIL, i18n_text::SYS_MON_LOAD, i18n_text::SYS_MON_RAM,
             i18n_text::SYS_MON_SWAP, i18n_text::SYS_MON_SWAP_OFF, i18n_text::SYS_MON_TAB_RSS,
+            i18n_text::SYS_MON_DISK, i18n_text::SYS_MON_DISK_USED, i18n_text::SYS_MON_DISK_FREE,
             i18n_text::SYS_MON_BATTERY, i18n_text::SYS_MON_POWER, i18n_text::SYS_MON_ETA_LEFT,
             i18n_text::SYS_MON_ETA_FULL, i18n_text::SYS_MON_HEALTH, i18n_text::SYS_MON_AC_ONLY,
             i18n_text::SYS_MON_BAT_DISCHARGING, i18n_text::SYS_MON_BAT_CHARGING,

@@ -1487,10 +1487,29 @@ pub(crate) fn sys_mon_open_cb() -> extern "C" fn(*mut GtkWidget, *mut c_void) {
     on_sys_mon_clicked
 }
 
+fn focused_local_cwd(app: &AppState) -> Option<String> {
+    app.sessions
+        .iter()
+        .find(|s| s.id == app.active_id)
+        .and_then(TermSession::active_local_cwd)
+}
+
+fn show_disk_alert_if_escalated(app: &mut AppState, now: Instant) {
+    let Some((disk, level)) = app.sys_sampler.take_disk_alert_transition() else { return };
+    let Some(msg) = crate::sys_monitor::format_disk_trigger_banner(disk, level, crate::ui_text::locale_is_ru()) else {
+        return;
+    };
+    if !app.footer_status.is_null() {
+        app.footer_hold_until.set(Some(now + Duration::from_secs(8)));
+        set_label_text(app.footer_status, &msg);
+    }
+}
+
 extern "C" fn on_sys_mon_clicked(_btn: *mut GtkWidget, _data: *mut c_void) {
     let widget = app_state::with_app_mut(|app| {
         let pids = app_state::collect_focused_tab_pids(app);
-        let snap = app.sys_sampler.sample_now(&pids).clone();
+        let cwd = focused_local_cwd(app);
+        let snap = app.sys_sampler.sample_now_in(&pids, cwd.as_deref()).clone();
         app.sys_monitor.update(&snap);
         app.sys_monitor.clone()
     });
@@ -1501,9 +1520,11 @@ extern "C" fn on_sys_mon_clicked(_btn: *mut GtkWidget, _data: *mut c_void) {
 
 fn refresh_sys_monitor_if_due(app: &mut AppState, now: Instant) {
     let pids = app_state::collect_focused_tab_pids(app);
-    if app.sys_sampler.sample_if_due(now, Duration::from_millis(1800), &pids) {
+    let cwd = focused_local_cwd(app);
+    if app.sys_sampler.sample_if_due_in(now, Duration::from_millis(1800), &pids, cwd.as_deref()) {
         let snap = app.sys_sampler.snapshot().clone();
         app.sys_monitor.update(&snap);
+        show_disk_alert_if_escalated(app, now);
     }
 }
 
