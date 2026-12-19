@@ -15,6 +15,7 @@ import org.akhterm.mobile.data.model.ApprovalAction
 class NotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
+        val approvalId = intent.getStringExtra(NotificationHelper.EXTRA_APPROVAL_ID)
         val paneId = intent.getStringExtra(NotificationHelper.EXTRA_PANE_ID) ?: return
         val notificationId = intent.getIntExtra(
             NotificationHelper.EXTRA_NOTIFICATION_ID,
@@ -36,8 +37,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
             try {
                 val result: Result<Any> = withTimeoutOrNull(8_000L) {
                     when (action) {
-                        ACTION_APPROVE_YES -> app.repository.approve(paneId, ApprovalAction.YES)
-                        ACTION_APPROVE_NO -> app.repository.approve(paneId, ApprovalAction.NO)
+                        ACTION_APPROVE_YES -> app.repository.approve(paneId, ApprovalAction.YES, approvalId)
+                        ACTION_APPROVE_NO -> app.repository.approve(paneId, ApprovalAction.NO, approvalId)
                         ACTION_REPLY -> {
                             if (replyText.isNullOrEmpty()) {
                                 Result.failure(IllegalArgumentException("Empty reply"))

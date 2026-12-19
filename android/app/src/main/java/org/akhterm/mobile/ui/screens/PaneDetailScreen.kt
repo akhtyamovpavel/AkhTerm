@@ -232,6 +232,7 @@ fun PaneDetailScreen(
     suspend fun fetchTailOnce() {
         repository.getPaneTail(paneId, lines = 120)
             .onSuccess { fetched ->
+                if (fetched.paneId != paneId || fetched.seq <= (tail?.seq ?: -1L)) return@onSuccess
                 tail = fetched
                 paneMissing = false
                 unauthorized = false
@@ -392,7 +393,9 @@ fun PaneDetailScreen(
                     scope.launch(Dispatchers.Main) {
                         sseFailed = false
                         paneMissing = false
-                        tail = incoming
+                        if (incoming.paneId == paneId && incoming.seq > (tail?.seq ?: -1L)) {
+                            tail = incoming
+                        }
                     }
                 },
                 onError = { _, code ->
@@ -434,6 +437,7 @@ fun PaneDetailScreen(
         TerminalLineFormatter.formatLines(rawLines, wrapMode = wrapMode)
     }
     val currentState = tail?.state ?: summary?.state ?: PaneState.IDLE
+    val currentApprovalId = if (tail != null) tail?.approvalId else summary?.approvalId
     val currentSnippet = if (tail != null) tail?.approvalSnippet else summary?.approvalSnippet
 
     LaunchedEffect(paneId, currentState) {
@@ -466,7 +470,7 @@ fun PaneDetailScreen(
     fun sendApproval(action: ApprovalAction) {
         scope.launch {
             isSending = true
-            repository.approve(paneId, action)
+            repository.approve(paneId, action, currentApprovalId)
                 .onSuccess { fetchTailOnce() }
                 .onFailure { err ->
                     err.message?.let { snackbarHostState.showSnackbar(it) }
@@ -495,7 +499,7 @@ fun PaneDetailScreen(
             isSending = true
             repository.sendPrompt(paneId, text, enter = true)
                 .onSuccess {
-                    promptText = ""
+                    if (promptText == text) promptText = ""
                     delay(120L)
                     fetchTailOnce()
                 }
@@ -874,7 +878,7 @@ fun PaneDetailScreen(
                             ZincCompactActionButton(
                                 text = stringResource(R.string.action_yes),
                                 onClick = { sendApproval(ApprovalAction.YES) },
-                                enabled = !isSending,
+                                enabled = !isSending && !currentApprovalId.isNullOrEmpty(),
                                 containerColor = colors.waiting,
                                 contentColor = Color(0xFF0A0A0C),
                                 modifier = Modifier.weight(1f),
@@ -882,7 +886,7 @@ fun PaneDetailScreen(
                             ZincCompactActionButton(
                                 text = stringResource(R.string.action_yes_save),
                                 onClick = { sendApproval(ApprovalAction.YES_SAVE) },
-                                enabled = !isSending,
+                                enabled = !isSending && !currentApprovalId.isNullOrEmpty(),
                                 containerColor = colors.surfaceElevated,
                                 borderColor = colors.border,
                                 contentColor = colors.textPrimary,
@@ -891,7 +895,7 @@ fun PaneDetailScreen(
                             ZincCompactActionButton(
                                 text = stringResource(R.string.action_no),
                                 onClick = { sendApproval(ApprovalAction.NO) },
-                                enabled = !isSending,
+                                enabled = !isSending && !currentApprovalId.isNullOrEmpty(),
                                 containerColor = Color.Transparent,
                                 borderColor = colors.error.copy(alpha = 0.45f),
                                 contentColor = colors.error,

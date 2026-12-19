@@ -18,7 +18,7 @@ use crate::ui_text as text;
 use parser::{DiffFile, RenderedDiff, ReviewComment};
 use source::{DiffLoadResult, DiffMode, DiffTarget};
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{c_int, c_uint, c_void, CStr, CString};
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -114,6 +114,7 @@ struct DiffReviewPanel {
     rendered: RenderedDiff,
     reviewed_files: HashSet<String>,
     comments: Vec<ReviewComment>,
+    parked: Vec<(DiffTarget, DiffMode, Vec<ReviewComment>, String)>,
     scope_label: String,
     truncated: bool,
     last_theme: ThemeMode,
@@ -283,12 +284,17 @@ fn build_composer(root: *mut GtkWidget) -> ComposerWidgets {
     }
 }
 
+extern "C" fn on_diff_mapped(view: *mut GtkWidget, _: *mut c_void) {
+    unsafe { gtk_widget_grab_focus(view) };
+}
+
 fn build_diff_scroll(root: *mut GtkWidget) -> buffer::DiffBuffer {
     unsafe {
         let scroll = gtk_scrolled_window_new(ptr::null_mut(), ptr::null_mut());
         gtk_scrolled_window_set_policy(scroll, GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
         enable_overlay_scrolling(scroll);
         let diff_buf = buffer::DiffBuffer::new();
+        connect_signal(diff_buf.view, c"map", on_diff_mapped as *const c_void, ptr::null_mut());
         gtk_container_add(scroll, diff_buf.view);
         gtk_box_pack_start(root, scroll, 1, 1, 0);
         diff_buf
@@ -333,7 +339,7 @@ pub fn mount(parent: *mut GtkWidget, workspace: *mut GtkWidget) {
         clear_btn: comp.clear_btn, send_btn: comp.send_btn, picker: comp.picker,
         target: None, mode: DiffMode::WorkingTree, request_id: None, files: Vec::new(),
         selected_file: 0, active_hunk: 0, rendered: RenderedDiff::default(),
-        reviewed_files: HashSet::new(), comments: Vec::new(),
+        reviewed_files: HashSet::new(), comments: Vec::new(), parked: Vec::new(),
         scope_label: String::new(), truncated: false, last_theme: current_theme(),
     }));
 }
@@ -399,8 +405,9 @@ impl DiffReviewPanel {
                 let width = gtk_widget_get_allocated_width(self.pane).max(900);
                 gtk_paned_set_position(self.pane, width * 42 / 100);
                 gtk_widget_set_visible(self.root, 1);
+            } else {
+                gtk_widget_grab_focus(self.diff_buf.view);
             }
-            gtk_widget_grab_focus(self.diff_buf.view);
         }
     }
 
@@ -519,14 +526,69 @@ impl DiffReviewPanel {
         self.refresh_hunk_controls();
     }
 
+    fn park_queue(&mut self) {
+        let Some(previous) = self.target.take() else { return };
+        let draft = unsafe { CStr::from_ptr(gtk_entry_get_text(self.comment_entry)) }.to_string_lossy();
+        if self.comments.is_empty() && draft.is_empty() {
+            return;
+        }
+        let queued = std::mem::take(&mut self.comments);
+        self.parked.push((previous, self.mode, queued, draft.into_owned()));
+    }
+
+    fn restore_queue(&mut self, target: &DiffTarget, mode: DiffMode) {
+        let parked = self.parked.iter().position(|(t, m, _, _)| t == target && *m == mode);
+        let mut draft = String::new();
+        if let Some(i) = parked {
+            (_, _, self.comments, draft) = self.parked.swap_remove(i);
+        }
+        let text = CString::new(draft).unwrap_or_default();
+        unsafe { gtk_entry_set_text(self.comment_entry, text.as_ptr()) };
+    }
+
+    fn change_scope(&mut self, target: DiffTarget, mode: DiffMode) {
+        if self.target.as_ref() == Some(&target) && self.mode == mode {
+            return;
+        }
+        self.park_queue();
+        self.restore_queue(&target, mode);
+        self.target = Some(target);
+        self.mode = mode;
+        self.request_id = None;
+        self.files.clear();
+        self.reviewed_files.clear();
+        self.scope_label.clear();
+        self.truncated = false;
+        self.refresh_files();
+    }
+
+    fn retain_reviewed(&mut self, result: &DiffLoadResult, files: &[DiffFile]) {
+        if self.truncated || result.truncated || self.scope_label != result.scope_label {
+            self.reviewed_files.clear();
+            return;
+        }
+        let old: HashMap<_, _> = self.files.iter().map(|f| (&f.display_path, f)).collect();
+        self.reviewed_files = files.iter()
+            .filter(|f| self.reviewed_files.contains(&f.display_path))
+            .filter(|f| old.get(&f.display_path) == Some(f))
+            .map(|f| f.display_path.clone())
+            .collect();
+    }
+
     fn apply_loaded_result(&mut self, result: DiffLoadResult) {
         let prev_path = self.files.get(self.selected_file).map(|f| f.display_path.clone());
-        self.files = parser::parse_unified_diff(&result.raw_diff);
+        let files = parser::parse_unified_diff(&result.raw_diff);
+        self.retain_reviewed(&result, &files);
+        self.files = files;
         self.scope_label = result.scope_label;
         self.truncated = result.truncated;
         self.selected_file = prev_path
             .and_then(|p| self.files.iter().position(|f| f.display_path == p))
             .unwrap_or(0);
+        self.refresh_files();
+    }
+
+    fn refresh_files(&mut self) {
         self.active_hunk = 0;
         self.refresh_mode_buttons();
         self.refresh_meta();
@@ -576,6 +638,7 @@ impl DiffReviewPanel {
     }
 
     fn prepare_batch_send(&self) -> Result<(Target, String), text::UiText> {
+        if self.request_id.is_some() || self.scope_label.is_empty() { return Err(text::DIFF_LOADING); }
         let prompt = parser::format_review_batch(&self.comments, Some(&self.scope_label))
             .ok_or(text::DIFF_QUEUE_EMPTY)?;
         let target = self.picker.selected().ok_or(text::MD_TARGET)?;
@@ -627,14 +690,9 @@ fn finish_load(id: u64, result: std::io::Result<DiffLoadResult>) {
 pub fn open_target(target: DiffTarget, mode: DiffMode) {
     PANEL.with_borrow_mut(|slot| {
         let Some(p) = slot.as_mut() else { return };
-        if p.target.as_ref() != Some(&target) {
-            p.reviewed_files.clear();
-        }
         let origin = target.origin().cloned();
-        p.target = Some(target);
-        p.mode = mode;
+        p.change_scope(target, mode);
         p.picker.reset(origin.as_ref());
-        p.rebuild_queue_list();
         p.show_panel();
     });
     start_load_current();
@@ -718,7 +776,7 @@ fn switch_mode(mode: DiffMode) {
         if p.mode == mode {
             return Some(false);
         }
-        p.mode = mode;
+        p.change_scope(p.target.clone()?, mode);
         Some(true)
     });
     if changed == Some(true) {

@@ -13,7 +13,7 @@ const STATIC_CSP: &str = "Content-Security-Policy: default-src 'self'; frame-anc
 pub enum RemoteBridgeRequest {
     Status,
     Tail { pane_id: String, lines: usize },
-    Approve { pane_id: String, action: ApproveAction },
+    Approve { pane_id: String, approval_id: String, action: ApproveAction },
     Send { pane_id: String, text: String, enter: bool },
     Key { pane_id: String, key: RemoteKey },
     Focus { pane_id: String },
@@ -29,6 +29,7 @@ pub enum RemoteBridgeResponse {
     ArtifactCtx { pane_id: String, cwd: String, git_root: Option<String>, tail: String, is_ssh: bool },
     Binary { content_type: &'static str, filename: String, body: Vec<u8> },
     PayloadTooLarge(String),
+    StaleApproval,
     NotFound(String),
     Error(String),
 }
@@ -63,6 +64,7 @@ pub(crate) fn binary_artifact_headers(content_type: &'static str, filename: &str
 fn bridge_err_to_http(resp: RemoteBridgeResponse) -> HttpResponse {
     match resp {
         RemoteBridgeResponse::PayloadTooLarge(m) => HttpResponse::error(413, "Payload Too Large", &m),
+        RemoteBridgeResponse::StaleApproval => HttpResponse::error(409, "Conflict", "Approval has changed. Refresh the pane."),
         RemoteBridgeResponse::NotFound(m) => HttpResponse::error(404, "Not Found", &m),
         RemoteBridgeResponse::Error(m) => HttpResponse::error(500, "Internal Server Error", &m),
         _ => HttpResponse::error(500, "Internal Server Error", "internal bridge response"),

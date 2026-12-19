@@ -69,6 +69,7 @@ The pairing code is a single-use 128-bit random hex string valid for **120 secon
     "  No"
   ],
   "approval_snippet": "Run `cargo test --offline --locked`?",
+  "approval_id": "18ed2d0-e",
   "approval_kind": "tui_menu"
 }
 ```
@@ -89,6 +90,7 @@ Field definitions:
 - `context_badge`: nullable string token/context indicator (e.g. `"ctx 40k · cache 80%"`).
 - `unread`: boolean.
 - `preview_lines`: array of up to 3 trimmed non-empty tail lines.
+- `approval_id` identifies one pending question. A null value disables approval.
 - `approval_snippet`: nullable string describing the active approval prompt.
 - `approval_kind`: nullable enum string: `"yes_no" | "tui_menu" | "enter_confirm"`.
 
@@ -114,6 +116,7 @@ Field definitions:
   "seq": 17,
   "state": "waiting",
   "approval_snippet": "Run `cargo test`?",
+  "approval_id": "18ed2d0-e",
   "approval_kind": "tui_menu",
   "lines": [
     "Compiling akhterm v1.5.1",
@@ -136,6 +139,7 @@ Field definitions:
   "state": "waiting",
   "title": "Claude Code · Needs Approval",
   "body": "Run `cargo test`?",
+  "approval_id": "18ed2d0-e",
   "approval_kind": "tui_menu",
   "desktop_focused": false,
   "should_notify": true
@@ -183,10 +187,10 @@ Authenticated. Returns `RemoteStatusResponse`.
 Authenticated. `lines` is clamped to `1..=200` (default `100`). Returns `PaneTailResponse`, or `404` if `{id}` does not exist.
 
 ### `POST /api/v1/panes/{id}/approve`
-Authenticated. Sends an approval action to pane `{id}`.
+Authenticated. From version 2.3.2, send the opaque `approval_id` from the displayed status, tail, or alert along with the action. The server consumes the ID once. Missing IDs return 400. A changed question, a missing pane, or a repeated reply returns 409. Refresh and review the current question before retrying. Older clients need an update to use approvals.
 - Request:
   ```json
-  { "action": "yes" }
+  { "action": "yes", "approval_id": "18ed2d0-e" }
   ```
   Valid `action` values: `"yes" | "yes_save" | "no" | "enter"`.
 - Byte mapping on desktop:

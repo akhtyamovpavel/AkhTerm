@@ -179,7 +179,7 @@ class RemoteProtocolTest {
             ApprovalAction.ENTER to "\"enter\"",
         )
         expectedActions.forEach { (action, wire) ->
-            assertEquals("{\"action\":$wire}", RemoteJson.encodeToString(ApproveRequest(action)))
+            assertEquals("{\"approval_id\":\"test-1\",\"action\":$wire}", RemoteJson.encodeToString(ApproveRequest("test-1", action)))
         }
 
         val expectedKeys = mapOf(
@@ -231,12 +231,12 @@ class RemoteProtocolTest {
 
             // Approve
             server.enqueue(MockResponse().setBody("""{"ok":true,"pane_id":"7","action":"yes_save"}"""))
-            val approve = client.approve(creds, "7", ApprovalAction.YES_SAVE).getOrThrow()
+            val approve = client.approve(creds, "7", ApprovalAction.YES_SAVE, "test-1").getOrThrow()
             assertEquals(ApprovalAction.YES_SAVE, approve.action)
             val approveReq = server.takeRequest()
             assertEquals("/api/v1/panes/7/approve", approveReq.path)
             assertEquals("Bearer ${creds.token}", approveReq.getHeader("Authorization"))
-            assertEquals("""{"action":"yes_save"}""", approveReq.body.readUtf8())
+            assertEquals("""{"approval_id":"test-1","action":"yes_save"}""", approveReq.body.readUtf8())
 
             // Send prompt
             server.enqueue(MockResponse().setBody("""{"ok":true,"pane_id":"7","bytes_sent":23}"""))

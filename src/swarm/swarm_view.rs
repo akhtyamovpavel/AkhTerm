@@ -72,6 +72,7 @@ pub struct SwarmCardSpec {
     pub cost_usd: Option<f64>,
     pub activity_line: Option<String>,
     pub preview_lines: Vec<String>,
+    pub approval_id: Option<String>,
     pub approval_line: Option<String>,
     pub conflict_summary: Option<String>,
 }
@@ -86,8 +87,8 @@ pub enum BroadcastFilter {
 #[derive(Clone)]
 pub struct SwarmCallbacks {
     pub on_focus: Rc<dyn Fn(usize, *mut GtkWidget)>,
-    pub on_approve: Rc<dyn Fn(usize, *mut GtkWidget, &[u8])>,
-    pub on_broadcast: Rc<dyn Fn(&[(usize, *mut GtkWidget)], &str)>,
+    pub on_approve: Rc<dyn Fn(usize, *mut GtkWidget, &str, &[u8])>,
+    pub on_broadcast: Rc<dyn Fn(&[BroadcastTarget], &str)>,
     pub on_close: Rc<dyn Fn()>,
     pub on_open_dispatch: Rc<dyn Fn()>,
     pub on_open_dashboard: Rc<dyn Fn()>,
@@ -97,7 +98,7 @@ impl Default for SwarmCallbacks {
     fn default() -> Self {
         Self {
             on_focus: Rc::new(|_, _| {}),
-            on_approve: Rc::new(|_, _, _| {}),
+            on_approve: Rc::new(|_, _, _, _| {}),
             on_broadcast: Rc::new(|_, _| {}),
             on_close: Rc::new(|| {}),
             on_open_dispatch: Rc::new(|| {}),
@@ -231,6 +232,7 @@ fn build_card_spec(session: &TermSession, vte: *mut GtkWidget, now: Instant) -> 
         context_badge: snap.compact_context_badge(), cost_usd: snap.has_data().then_some(snap.cost_usd).flatten(),
         activity_line: snap.activity.card_summary_line(crate::i18n::current_locale()),
         preview_lines: extract_preview_lines(&visible, 3),
+        approval_id: reg_pane.and_then(|p| p.pending_approval(now)).map(str::to_owned),
         approval_line,
         conflict_summary: None,
     }
@@ -303,34 +305,41 @@ fn focus_app_pane(sid: usize, vte: *mut GtkWidget) {
     }
 }
 
-fn approve_app_pane(sid: usize, vte: *mut GtkWidget, bytes: &[u8]) {
-    feed_pane_bytes(sid, vte, bytes);
-    set_footer_message(&format!("Approved #{sid}"));
+fn approve_app_pane(sid: usize, vte: *mut GtkWidget, request: &str, bytes: &[u8]) {
+    let accepted = crate::app_state::with_app_mut(|app| {
+        let session = app.sessions.iter_mut().find(|s| s.id == sid)?;
+        let pane = session.pane_registry.by_vte_mut(vte)?;
+        Some(pane.consume_approval(request, Instant::now()))
+    }).flatten().unwrap_or(false);
+    if accepted {
+        crate::remote::wire::feed_bytes(vte, bytes);
+        set_footer_message(&format!("Approved #{sid}"));
+    } else {
+        set_footer_message("Approval expired");
+    }
 }
 
-fn broadcast_app_panes(targets: &[(usize, *mut GtkWidget)], prompt: &str) {
+type BroadcastTarget = (usize, u64, *mut GtkWidget);
+
+fn broadcast_app_panes(targets: &[BroadcastTarget], prompt: &str) {
     let trimmed = prompt.trim();
     if trimmed.is_empty() || targets.is_empty() {
         return;
     }
     let payload = format!("{trimmed}\r");
-    for &(sid, vte) in targets {
-        feed_pane_bytes(sid, vte, payload.as_bytes());
+    let mut sent = 0;
+    for &(sid, id, vte) in targets {
+        let live = with_app(|app| {
+            let session = app.sessions.iter().find(|s| s.id == sid)?;
+            let pane = session.pane_registry.by_vte(vte)?;
+            Some(pane.id.raw() == id && pane.child_pid > 0)
+        }).flatten();
+        if live == Some(true) {
+            crate::remote::wire::feed_bytes(vte, payload.as_bytes());
+            sent += 1;
+        }
     }
-    set_footer_message(&format!("Broadcast sent to {} panes", targets.len()));
-}
-
-fn feed_pane_bytes(sid: usize, vte: *mut GtkWidget, bytes: &[u8]) {
-    let target = if crate::app_state::has_live_vte(vte) {
-        vte
-    } else {
-        with_app(|app| app.sessions.iter().find(|s| s.id == sid).map(|s| s.active_vte()))
-            .flatten()
-            .unwrap_or(ptr::null_mut())
-    };
-    if !target.is_null() {
-        unsafe { vte_terminal_feed_child(target, bytes.as_ptr().cast::<c_char>(), bytes.len() as isize) };
-    }
+    set_footer_message(&format!("Broadcast sent to {sent}/{} panes", targets.len()));
 }
 
 fn close_app_swarm_view() {
@@ -366,6 +375,7 @@ pub fn is_swarm_active_in_stack(stack: *mut GtkStack) -> bool {
 
 #[derive(Clone)]
 pub struct SwarmCardWidgets {
+    pane_id: u64,
     pub root: *mut GtkWidget,
     pub check: *mut GtkWidget,
     #[cfg(test)]
@@ -504,11 +514,11 @@ impl SwarmView {
         locale: UiLocale,
     ) {
         let mut inner = self.inner.borrow_mut();
-        let checked: Vec<(usize, *mut GtkWidget)> = inner
+        let checked: Vec<BroadcastTarget> = inner
             .cards
             .iter()
             .filter(|c| is_card_checked(c))
-            .map(|c| (c.sid, c.vte))
+            .map(|c| (c.sid, c.pane_id, c.vte))
             .collect();
         clear_swarm_cards(&mut inner);
         update_header_labels(&inner, specs, report.total_count(), locale);
@@ -519,7 +529,7 @@ impl SwarmView {
         }
         for spec in specs {
             let row = build_card_row(spec, &inner.callbacks, locale);
-            if !row.check.is_null() && checked.contains(&(row.sid, row.vte)) {
+            if !row.check.is_null() && checked.contains(&(row.sid, row.pane_id, row.vte)) {
                 unsafe { gtk_toggle_button_set_active(row.check.cast(), 1) };
             }
             unsafe { gtk_box_pack_start(inner.cards_box.cast(), row.root, 0, 0, 0) };
@@ -540,13 +550,13 @@ impl SwarmView {
         }
     }
 
-    pub fn selected_targets(&self) -> Vec<(usize, *mut GtkWidget)> {
+    pub fn selected_targets(&self) -> Vec<BroadcastTarget> {
         let inner = self.inner.borrow();
         inner
             .cards
             .iter()
             .filter(|c| is_card_checked(c))
-            .map(|c| (c.sid, c.vte))
+            .map(|c| (c.sid, c.pane_id, c.vte))
             .collect()
     }
 
@@ -769,11 +779,11 @@ fn push_display_only_card(cards: &mut Vec<SwarmCardWidgets>, root: *mut GtkWidge
     #[cfg(test)]
     cards.push(SwarmCardWidgets {
         root, check: ptr::null_mut(), approve_btn: None,
-        focus_btn: ptr::null_mut(), sid: 0, vte: ptr::null_mut(), state: WorkState::Idle,
+        focus_btn: ptr::null_mut(), sid: 0, pane_id: 0, vte: ptr::null_mut(), state: WorkState::Idle,
     });
     #[cfg(not(test))]
     cards.push(SwarmCardWidgets {
-        root, check: ptr::null_mut(), sid: 0, vte: ptr::null_mut(), state: WorkState::Idle,
+        root, check: ptr::null_mut(), sid: 0, pane_id: 0, vte: ptr::null_mut(), state: WorkState::Idle,
     });
 }
 
@@ -824,12 +834,12 @@ fn build_card_row(spec: &SwarmCardSpec, cb: &SwarmCallbacks, locale: UiLocale) -
     #[cfg(test)]
     return SwarmCardWidgets {
         root: card, check, approve_btn, focus_btn,
-        sid: spec.sid, vte: spec.vte, state: spec.state,
+        sid: spec.sid, pane_id: spec.pane_id, vte: spec.vte, state: spec.state,
     };
     #[cfg(not(test))]
     {
         let _ = (approve_btn, focus_btn);
-        SwarmCardWidgets { root: card, check, sid: spec.sid, vte: spec.vte, state: spec.state }
+        SwarmCardWidgets { root: card, check, sid: spec.sid, pane_id: spec.pane_id, vte: spec.vte, state: spec.state }
     }
 }
 
@@ -950,7 +960,9 @@ fn build_quick_approve_btn(
     let sid = spec.sid;
     let vte = spec.vte;
     let on_approve = cb.on_approve.clone();
-    connect_clicked(btn, move || on_approve(sid, vte, bytes));
+    let request = spec.approval_id.clone().unwrap_or_default();
+    unsafe { gtk_widget_set_sensitive(btn, i32::from(!request.is_empty())) };
+    connect_clicked(btn, move || on_approve(sid, vte, &request, bytes));
     btn
 }
 
@@ -1048,7 +1060,7 @@ fn card_stub_for_filter(card: &SwarmCardWidgets) -> SwarmCardSpec {
         branch_badge: String::new(), is_worktree: false, state: card.state,
         elapsed_secs: None, context_badge: None, cost_usd: None,
         activity_line: None,
-        preview_lines: Vec::new(), approval_line: None, conflict_summary: None,
+        preview_lines: Vec::new(), approval_id: None, approval_line: None, conflict_summary: None,
     }
 }
 
@@ -1163,6 +1175,7 @@ mod tests {
             cost_usd: Some(0.14),
             activity_line: None,
             preview_lines: vec!["Running tests".to_owned(), "All green".to_owned()],
+            approval_id: Some("test".into()),
             approval_line: approval.map(str::to_owned),
             conflict_summary: None,
         }
@@ -1236,9 +1249,9 @@ mod tests {
         let c4 = calls.clone();
         SwarmCallbacks {
             on_focus: Rc::new(move |sid, _| c1.borrow_mut().focused.push(sid)),
-            on_approve: Rc::new(move |sid, _, b| c2.borrow_mut().approved.push((sid, b.to_vec()))),
+            on_approve: Rc::new(move |sid, _, _, b| c2.borrow_mut().approved.push((sid, b.to_vec()))),
             on_broadcast: Rc::new(move |t, p| {
-                let sids = t.iter().map(|(s, _)| *s).collect();
+                let sids = t.iter().map(|(s, _, _)| *s).collect();
                 c3.borrow_mut().broadcasts.push((sids, p.to_owned()));
             }),
             on_close: Rc::new(move || c4.borrow_mut().closed += 1),

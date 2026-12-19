@@ -235,7 +235,7 @@ fn resolve_agent_session_id(
 
 fn find_foreground_non_shell<'a>(root_pid: i32, tpgid: i32, procs: &'a [ProcEntry]) -> Option<&'a ProcEntry> {
     let matching = procs.iter().find(|p| {
-        p.pid != root_pid
+        (p.pid != root_pid || is_allowlisted_app(&p.argv))
             && (tpgid <= 0 || p.pgrp == tpgid || p.pid == tpgid)
             && !p.argv.first().is_some_and(|a| is_shell_name(&exe_basename(a)))
     });

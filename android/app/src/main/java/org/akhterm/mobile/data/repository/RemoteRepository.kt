@@ -121,10 +121,13 @@ class RemoteRepository(
         return apiClient.getPaneTail(creds, paneId, lines)
     }
 
-    suspend fun approve(paneId: String, action: ApprovalAction): Result<ApproveResponse> {
+    suspend fun approve(paneId: String, action: ApprovalAction, approvalId: String?): Result<ApproveResponse> {
+        if (approvalId.isNullOrEmpty()) {
+            return Result.failure(IllegalStateException("Missing approval ID. Update AkhTerm Desktop and refresh."))
+        }
         val creds = _credentials.value
             ?: return Result.failure(IllegalStateException("Not paired"))
-        val result = apiClient.approve(creds, paneId, action)
+        val result = apiClient.approve(creds, paneId, action, approvalId)
         if (result.isSuccess) {
             refreshStatus()
         }

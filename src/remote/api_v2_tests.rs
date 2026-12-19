@@ -60,7 +60,8 @@ fn v2_token_scopes_enforce_access_levels() {
     let (_, ap) = pair_with_scope(&mut auth, "approve", "Approver");
     assert_eq!(route_status(&req("GET", "/api/v2/status", vec![("Authorization", &format!("Bearer {ro}"))], ""), &mut auth), 200);
     assert_eq!(route_status(&req("POST", "/api/v1/panes/1/approve", vec![("Authorization", &format!("Bearer {ro}"))], "{\"action\":\"yes\"}"), &mut auth), 403);
-    assert_eq!(route_status(&req("POST", "/api/v1/panes/1/approve", vec![("Authorization", &format!("Bearer {ap}"))], "{\"action\":\"yes\"}"), &mut auth), 200);
+    assert_eq!(route_status(&req("POST", "/api/v1/panes/1/approve", vec![("Authorization", &format!("Bearer {ap}"))], "{\"action\":\"yes\"}"), &mut auth), 400);
+    assert_eq!(route_status(&req("POST", "/api/v1/panes/1/approve", vec![("Authorization", &format!("Bearer {ap}"))], "{\"approval_id\":\"test-1\",\"action\":\"yes\"}"), &mut auth), 200);
     assert_eq!(route_status(&req("POST", "/api/v2/dispatch", vec![("Authorization", &format!("Bearer {ap}"))], "{\"prompt\":\"hi\"}"), &mut auth), 403);
     let _ = fs::remove_file(&path);
 }

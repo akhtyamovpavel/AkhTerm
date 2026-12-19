@@ -13,8 +13,8 @@ use crate::pane_restore::PaneRestoreSpec;
 use crate::paths::{state_dir, write_state_file};
 use crate::proc_radar::shell_quote;
 
-const MAX_SPLIT_DEPTH: usize = 24;
-const MAX_EXTRA_PANES: usize = 31;
+pub(crate) const MAX_EXTRA_PANES: usize = 31;
+const MAX_SPLIT_DEPTH: usize = MAX_EXTRA_PANES;
 pub const DEFAULT_SPLIT_RATIO: u16 = 500;
 pub const MIN_SPLIT_RATIO: u16 = 100;
 pub const MAX_SPLIT_RATIO: u16 = 900;
@@ -672,13 +672,18 @@ impl TabStore {
     }
 
     pub fn load_from_dir(dir: &Path) -> (Self, Option<TabsState>) {
-        let v2_path = dir.join("tabs-v2");
+        let mut v2_path = dir.join("tabs-v2");
         let v1_path = dir.join("tabs-v1");
         let (saved, last_written) = match read_state(&v2_path) {
             Ok(Some(state)) => (Some(state.clone()), Some(state)),
             Ok(None) => migrate_v1_to_v2(&v1_path, &v2_path),
             Err(error) => {
                 eprintln!("AkhTerm: cannot read {}: {error}", v2_path.display());
+                // Never overwrite an unreadable snapshot, even when backup creation fails.
+                let backup = dir.join(format!("tabs-v2.damaged-{}", std::process::id()));
+                if error.kind() != io::ErrorKind::InvalidData || fs::hard_link(&v2_path, &backup).is_err() {
+                    v2_path = dir.join("tabs-v2.recovery");
+                }
                 (None, None)
             }
         };
@@ -749,6 +754,30 @@ mod tests {
             decoded.encode(),
             "akhterm-tabs-v2\x001\x00pinned\x00/tmp/a\x00split\x00/tmp/b\x00ssh\x00gpu\x00main\x00"
         );
+    }
+
+    #[test]
+    fn every_supported_split_chain_round_trips() {
+        let mut tree = SplitTree::Primary;
+        for _ in 1..=MAX_EXTRA_PANES {
+            tree = SplitTree::split(SplitOrientation::Horizontal, tree, SplitTree::Pane("/tmp".into()));
+            let meta = TabMeta { splits: Some(tree.clone()), ..Default::default() };
+            let state = TabsState::with_meta(0, vec![Tab::local("shell")], vec![meta]);
+            assert_eq!(TabsState::decode(&state.encode()), Some(state));
+        }
+    }
+
+    #[test]
+    fn invalid_snapshot_survives_default_checkpoint() {
+        let dir = std::env::temp_dir().join(format!("akhterm_damage_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tabs-v2");
+        fs::write(&path, b"broken").unwrap();
+        let (mut store, state) = TabStore::load_from_dir(&dir);
+        assert!(state.is_none());
+        store.checkpoint(TabsState::new(0, vec![Tab::local("shell")]));
+        assert!(fs::read_dir(&dir).unwrap().flatten().any(|entry| fs::read(entry.path()).unwrap() == b"broken"));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
