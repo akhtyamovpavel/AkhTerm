@@ -6,8 +6,9 @@ use std::rc::Rc;
 
 use crate::ffi::*;
 use crate::sys_monitor::{
-    alert_level, battery_alert, cpu_alert, format_eta, format_mem_size, format_pill_label,
-    ram_alert, AlertLevel, BatteryInfo, BatteryState, CpuUsage, LoadAvg, MemInfo, SysSnapshot,
+    alert_level, battery_alert, cpu_alert, disk_alert, format_disk_popover_rows, format_eta,
+    format_mem_size, format_pill_label, ram_alert, AlertLevel, BatteryInfo, BatteryState,
+    CpuUsage, DiskInfo, LoadAvg, MemInfo, SysSnapshot,
 };
 use crate::ui_text as text;
 
@@ -19,6 +20,7 @@ struct SysMonitorInner {
     btn: *mut GtkWidget, popover: *mut GtkWidget, title_lbl: *mut GtkWidget,
     cpu: RowWidgets, cpu_detail: RowWidgets, load: RowWidgets,
     ram: RowWidgets, swap: RowWidgets, tab_rss: RowWidgets,
+    disk: RowWidgets, disk_used: RowWidgets,
     bat: RowWidgets, power: RowWidgets, eta: RowWidgets, health: RowWidgets,
     last_snap: RefCell<SysSnapshot>,
 }
@@ -151,6 +153,13 @@ fn build_mem_rows(pop_box: *mut GtkWidget) -> (RowWidgets, RowWidgets, RowWidget
     (ram, swap, tab_rss)
 }
 
+fn build_disk_rows(pop_box: *mut GtkWidget) -> (RowWidgets, RowWidgets) {
+    let disk = make_row(pop_box, text::sys_mon_disk(), "sys-mon-val");
+    let used = make_row(pop_box, text::sys_mon_disk_used(), "sys-mon-sub");
+    add_divider(pop_box);
+    (disk, used)
+}
+
 fn build_bat_rows(pop_box: *mut GtkWidget) -> (RowWidgets, RowWidgets, RowWidgets, RowWidgets) {
     let bat = make_row(pop_box, text::sys_mon_battery(), "sys-mon-val");
     let power = make_row(pop_box, text::sys_mon_power(), "sys-mon-sub");
@@ -167,6 +176,7 @@ impl SysMonitorWidget {
         unsafe { gtk_box_pack_start(pop_box, title_lbl, 0, 1, 0) };
         let (cpu, cpu_detail, load) = build_cpu_rows(pop_box);
         let (ram, swap, tab_rss) = build_mem_rows(pop_box);
+        let (disk, disk_used) = build_disk_rows(pop_box);
         let (bat, power, eta, health) = build_bat_rows(pop_box);
         unsafe {
             gtk_widget_show_all(pop_box);
@@ -175,7 +185,7 @@ impl SysMonitorWidget {
         Self {
             inner: Rc::new(SysMonitorInner {
                 btn, popover, title_lbl, cpu, cpu_detail, load, ram, swap, tab_rss,
-                bat, power, eta, health, last_snap: RefCell::new(SysSnapshot::default()),
+                disk, disk_used, bat, power, eta, health, last_snap: RefCell::new(SysSnapshot::default()),
             }),
         }
     }
@@ -200,7 +210,8 @@ impl SysMonitorWidget {
             (i.title_lbl, text::sys_mon_title()), (i.cpu.key, text::sys_mon_cpu()),
             (i.cpu_detail.key, text::sys_mon_cpu_detail()), (i.load.key, text::sys_mon_load()),
             (i.ram.key, text::sys_mon_ram()), (i.swap.key, text::sys_mon_swap()),
-            (i.tab_rss.key, text::sys_mon_tab_rss()), (i.bat.key, text::sys_mon_battery()),
+            (i.tab_rss.key, text::sys_mon_tab_rss()), (i.disk.key, text::sys_mon_disk()),
+            (i.disk_used.key, text::sys_mon_disk_used()), (i.bat.key, text::sys_mon_battery()),
             (i.power.key, text::sys_mon_power()), (i.health.key, text::sys_mon_health()),
         ];
         unsafe {
@@ -231,7 +242,16 @@ impl SysMonitorWidget {
         apply_alert_classes(i.btn, alert_level(snap));
         self.render_cpu_rows(snap.cpu, snap.load);
         self.render_mem_rows(snap.mem, snap.tab_rss_kib);
+        self.render_disk_rows(snap.disk);
         self.render_battery(snap.battery);
+    }
+
+    fn render_disk_rows(&self, disk: Option<DiskInfo>) {
+        let i = &self.inner;
+        let (main, used) = format_disk_popover_rows(disk, text::sys_mon_disk_free());
+        set_label_text(i.disk.val, &main);
+        apply_alert_classes(i.disk.val, disk_alert(disk));
+        set_label_text(i.disk_used.val, &used);
     }
 
     fn render_cpu_rows(&self, cpu: Option<CpuUsage>, load: Option<LoadAvg>) {
@@ -329,6 +349,11 @@ mod tests {
                 swap_total_kib: 8_388_608, swap_free_kib: 6_291_456,
             }),
             tab_rss_kib: Some(256 * 1024),
+            disk: Some(DiskInfo {
+                total_bytes: 512 * 1024 * 1024 * 1024,
+                avail_bytes: 120 * 1024 * 1024 * 1024,
+                used_bytes: 392 * 1024 * 1024 * 1024,
+            }),
             battery: Some(BatteryInfo {
                 capacity_pct: 82, state: BatteryState::Discharging,
                 power_watts: Some(14.8), eta_minutes: Some(195), health_pct: Some(90.0),
@@ -341,7 +366,8 @@ mod tests {
         let texts = [
             button_text(i.btn), label_text(i.title_lbl), label_text(i.cpu.val),
             label_text(i.cpu_detail.val), label_text(i.load.val), label_text(i.ram.val),
-            label_text(i.swap.val), label_text(i.tab_rss.val), label_text(i.bat.val),
+            label_text(i.swap.val), label_text(i.tab_rss.val), label_text(i.disk.val),
+            label_text(i.disk_used.val), label_text(i.bat.val),
             label_text(i.power.val), label_text(i.eta.val), label_text(i.health.val),
         ];
         for t in texts {
@@ -354,7 +380,7 @@ mod tests {
         mon.refresh_locale();
         mon.update(snap);
         pump_gtk_events();
-        assert_eq!(button_text(mon.button()), "CPU 18% · RAM 14.2/32G · 82% 14.8W");
+        assert_eq!(button_text(mon.button()), "CPU 18% · RAM 14.2/32G · Disk 120G · 82% 14.8W");
         let i = &mon.inner;
         assert_eq!(label_text(i.cpu.val), "18.4%");
         assert_eq!(label_text(i.load.val), "1.42 / 1.18 / 0.95");
@@ -363,9 +389,11 @@ mod tests {
         assert_eq!(label_text(i.health.val), "90%");
         if locale == UiLocale::Ru {
             assert_eq!(label_text(i.title_lbl), "Системный монитор");
+            assert_eq!(label_text(i.disk.val), "120.0 GiB свободно · 77%");
             assert_eq!(label_text(i.eta.val), "3ч 15м");
         } else {
             assert_eq!(label_text(i.title_lbl), "System Monitor");
+            assert_eq!(label_text(i.disk.val), "120.0 GiB free · 77%");
             assert_eq!(label_text(i.eta.val), "3h 15m");
         }
         assert_no_arrows(mon);
@@ -384,12 +412,34 @@ mod tests {
         (win, mon)
     }
 
+    fn verify_disk_trigger_classes(mon: &SysMonitorWidget, snap: &SysSnapshot) {
+        let mut warn = snap.clone();
+        warn.disk = Some(DiskInfo {
+            total_bytes: 100 * 1024 * 1024 * 1024,
+            avail_bytes: 11 * 1024 * 1024 * 1024,
+            used_bytes: 89 * 1024 * 1024 * 1024,
+        });
+        mon.update(&warn);
+        assert!(has_class(mon.button(), "sys-mon-warn") && !has_class(mon.button(), "sys-mon-hot"));
+        assert!(button_text(mon.button()).contains("⚠ Disk 11G"));
+        let mut critical = snap.clone();
+        critical.disk = Some(DiskInfo {
+            total_bytes: 256 * 1024 * 1024 * 1024,
+            avail_bytes: 3 * 1024 * 1024 * 1024,
+            used_bytes: 253 * 1024 * 1024 * 1024,
+        });
+        mon.update(&critical);
+        assert!(has_class(mon.button(), "sys-mon-hot") && has_class(mon.inner.disk.val, "sys-mon-hot"));
+        assert!(button_text(mon.button()).contains("⚠ Disk 3.0G!"));
+    }
+
     fn verify_popover_alert_and_desktop(mon: &SysMonitorWidget, snap: &SysSnapshot) {
         mon.toggle_popover();
         pump_gtk_events();
         assert_ne!(unsafe { gtk_widget_get_visible(mon.popover()) }, 0);
         mon.toggle_popover();
         pump_gtk_events();
+        verify_disk_trigger_classes(mon, snap);
         let mut hot = snap.clone();
         hot.cpu = Some(CpuUsage { total_pct: 95.0, user_pct: 80.0, sys_pct: 15.0, iowait_pct: 0.0 });
         mon.update(&hot);
