@@ -838,6 +838,7 @@ fn apply_toolbar_sensitivity(btns: [*mut GtkWidget; 3], flags: (bool, bool)) {
 }
 
 pub fn refresh_ui() {
+    if crate::session_ops::is_closing() { return; }
     crate::hypervisor_hud::sync_topbar_pill();
     let plan = APP.with(|cell| {
         let Ok(borrow) = cell.try_borrow() else {

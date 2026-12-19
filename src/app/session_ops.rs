@@ -24,7 +24,18 @@ pub(crate) fn sidebar_search_cb() -> extern "C" fn(*mut GtkWidget, *mut c_void) 
     on_sidebar_search_changed
 }
 
+thread_local! {
+    static CLOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn is_closing() -> bool {
+    CLOSING.get()
+}
+
 extern "C" fn on_window_destroy(_w: *mut GtkWidget, _data: *mut c_void) {
+    if CLOSING.replace(true) {
+        return;
+    }
     app_state::with_app_mut(|app| {
         app.ssh_tunnels.stop_all();
     });
@@ -170,6 +181,7 @@ extern "C" fn on_reap_split_pane(data: *mut c_void) -> c_int {
 
 extern "C" fn on_vte_child_exited(vte: *mut GtkWidget, _status: c_int, user_data: *mut c_void) {
     let sid = user_data as usize;
+    if is_closing() { return; }
     let reap_split = app_state::with_app_mut(|app| {
         let s = app.sessions.iter_mut().find(|s| s.id == sid && s.has_vte(vte))?;
         if s.panes.has_splits() {
@@ -180,8 +192,8 @@ extern "C" fn on_vte_child_exited(vte: *mut GtkWidget, _status: c_int, user_data
         }
         Some(false)
     })
-    .flatten()
-    .unwrap_or(false);
+    .flatten();
+    let Some(reap_split) = reap_split else { return };
     if reap_split {
         unsafe { g_idle_add(on_reap_split_pane, vte as *mut c_void) };
     } else {
@@ -969,6 +981,7 @@ fn split_context_any(
         let shell = app.config.shell.clone();
         let scale = app.font_scale;
         let s = app.sessions.iter_mut().find(|s| s.id == id)?;
+        if s.panes.extra.len() >= crate::tabs::MAX_EXTRA_PANES { return None; }
         let vte = app_state::pick_session_vte(s, target_vte);
         let target = resolve_split_target(s, vte, &shell)?;
         let seq = s.panes.next_remote_seq();
@@ -1823,8 +1836,6 @@ fn snapshot_session_meta(s: &mut TermSession, tab: &Tab) -> TabMeta {
     let mut meta = s.snapshot_meta();
     if matches!(tab, Tab::Remote(_)) {
         meta.splits = s.panes.snapshot_splits_for_tab(s.scroll_wrap, tab);
-    } else if s.is_dynamic_ssh() {
-        meta.splits = None;
     }
     meta.panes = crate::pane_restore_proc::capture_session_panes(s, tab);
     meta

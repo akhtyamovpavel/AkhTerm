@@ -142,7 +142,7 @@ pub fn format_disk_popover_rows(disk: Option<DiskInfo>, free_word: &str) -> (Str
     let Some(d) = disk else {
         return ("—".to_owned(), "—".to_owned());
     };
-    let main = format!("{} {free_word} · {:.0}%", format_disk_bytes_long(d.avail_bytes), d.used_pct());
+    let main = format!("{} {free_word} · {:.0}%", format_disk_bytes_long(d.avail_bytes), 100.0 - d.used_pct());
     let used = format!("{} / {}", format_disk_bytes_long(d.used_bytes), format_disk_bytes_long(d.total_bytes));
     (main, used)
 }
@@ -151,10 +151,10 @@ pub fn format_disk_trigger_banner(disk: DiskInfo, level: AlertLevel, is_ru: bool
     let avail = format_disk_bytes_long(disk.avail_bytes);
     let pct = disk.used_pct().round() as u32;
     match (level, is_ru) {
-        (AlertLevel::Hot, true) => Some(format!("⚠ Критически мало места на диске: свободно {avail} ({pct}%)")),
-        (AlertLevel::Warn, true) => Some(format!("⚠ Мало места на диске: свободно {avail} ({pct}%)")),
-        (AlertLevel::Hot, false) => Some(format!("⚠ Critical low disk space: {avail} free ({pct}%)")),
-        (AlertLevel::Warn, false) => Some(format!("⚠ Low disk space: {avail} free ({pct}%)")),
+        (AlertLevel::Hot, true) => Some(format!("⚠ Критически мало места на диске: свободно {avail}, занято {pct}%")),
+        (AlertLevel::Warn, true) => Some(format!("⚠ Мало места на диске: свободно {avail}, занято {pct}%")),
+        (AlertLevel::Hot, false) => Some(format!("⚠ Critical low disk space: {avail} free, {pct}% used")),
+        (AlertLevel::Warn, false) => Some(format!("⚠ Low disk space: {avail} free, {pct}% used")),
         (AlertLevel::Normal, _) => None,
     }
 }
@@ -190,7 +190,7 @@ mod tests {
         assert_eq!(format_disk_pill(mk_disk(100.0, 11.4)), "⚠ Disk 11G");
         assert_eq!(format_disk_pill(mk_disk(256.0, 3.2)), "⚠ Disk 3.2G!");
         let (main, used) = format_disk_popover_rows(Some(mk_disk(500.0, 48.2)), "free");
-        assert_eq!(main, "48.2 GiB free · 90%");
+        assert_eq!(main, "48.2 GiB free · 10%");
         assert_eq!(used, "451.8 GiB / 500.0 GiB");
     }
 
@@ -199,8 +199,8 @@ mod tests {
         let hot = mk_disk(256.0, 3.2);
         let ru = format_disk_trigger_banner(hot, AlertLevel::Hot, true).unwrap();
         let en = format_disk_trigger_banner(mk_disk(100.0, 11.0), AlertLevel::Warn, false).unwrap();
-        assert!(ru.contains("Критически мало места на диске") && ru.contains("3.2 GiB"));
-        assert!(en.contains("Low disk space") && en.contains("11.0 GiB"));
+        assert!(ru.contains("Критически мало места на диске") && ru.contains("3.2 GiB, занято 99%"));
+        assert!(en.contains("Low disk space") && en.contains("11.0 GiB free, 89% used"));
         assert!(format_disk_trigger_banner(mk_disk(256.0, 80.0), AlertLevel::Normal, false).is_none());
     }
 

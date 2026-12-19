@@ -389,11 +389,11 @@ mod tests {
         assert_eq!(label_text(i.health.val), "90%");
         if locale == UiLocale::Ru {
             assert_eq!(label_text(i.title_lbl), "Системный монитор");
-            assert_eq!(label_text(i.disk.val), "120.0 GiB свободно · 77%");
+            assert_eq!(label_text(i.disk.val), "120.0 GiB свободно · 23%");
             assert_eq!(label_text(i.eta.val), "3ч 15м");
         } else {
             assert_eq!(label_text(i.title_lbl), "System Monitor");
-            assert_eq!(label_text(i.disk.val), "120.0 GiB free · 77%");
+            assert_eq!(label_text(i.disk.val), "120.0 GiB free · 23%");
             assert_eq!(label_text(i.eta.val), "3h 15m");
         }
         assert_no_arrows(mon);

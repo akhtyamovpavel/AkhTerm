@@ -150,9 +150,10 @@ class NotificationHelper(
                 },
             )
 
-        if (alert.state == PaneState.WAITING) {
+        if (alert.state == PaneState.WAITING && !alert.approvalId.isNullOrEmpty()) {
             builder.addAction(
                 buildButtonAction(
+                    approvalId = alert.approvalId,
                     action = NotificationActionReceiver.ACTION_APPROVE_YES,
                     label = appContext.getString(R.string.notif_action_approve),
                     paneId = alert.paneId,
@@ -162,6 +163,7 @@ class NotificationHelper(
             )
             builder.addAction(
                 buildButtonAction(
+                    approvalId = alert.approvalId,
                     action = NotificationActionReceiver.ACTION_APPROVE_NO,
                     label = appContext.getString(R.string.notif_action_no),
                     paneId = alert.paneId,
@@ -221,6 +223,7 @@ class NotificationHelper(
     }
 
     private fun buildButtonAction(
+        approvalId: String?,
         action: String,
         label: String,
         paneId: String,
@@ -229,6 +232,9 @@ class NotificationHelper(
     ): NotificationCompat.Action {
         val intent = Intent(appContext, NotificationActionReceiver::class.java).apply {
             this.action = action
+            data = android.net.Uri.Builder().scheme("akhterm").authority("approval")
+                .appendPath(paneId).appendPath(approvalId.orEmpty()).build()
+            putExtra(EXTRA_APPROVAL_ID, approvalId)
             putExtra(EXTRA_PANE_ID, paneId)
             putExtra(EXTRA_NOTIFICATION_ID, notificationId)
         }
@@ -280,6 +286,7 @@ class NotificationHelper(
         const val CHANNEL_CONNECTION = "channel_connection"
         const val CHANNEL_ALERTS = "channel_alerts"
 
+        const val EXTRA_APPROVAL_ID = "org.akhterm.mobile.extra.APPROVAL_ID"
         const val EXTRA_PANE_ID = "org.akhterm.mobile.extra.PANE_ID"
         const val EXTRA_NOTIFICATION_ID = "org.akhterm.mobile.extra.NOTIFICATION_ID"
         const val KEY_REPLY_TEXT = "org.akhterm.mobile.key.REPLY_TEXT"

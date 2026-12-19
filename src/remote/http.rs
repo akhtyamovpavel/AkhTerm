@@ -302,7 +302,9 @@ fn parse_approve_action(req: &HttpRequest, pane_id: String) -> Result<RemoteBrid
     let val = parse_json_body(req)?;
     let raw = val.get("action").and_then(JsonVal::as_str).unwrap_or("");
     let action = ApproveAction::parse(raw).ok_or_else(|| bad_req("invalid approve action"))?;
-    Ok(RemoteBridgeRequest::Approve { pane_id, action })
+    let approval_id = val.get("approval_id").and_then(JsonVal::as_str)
+        .filter(|id| !id.is_empty()).ok_or_else(|| bad_req("Missing approval_id. Update your client."))?;
+    Ok(RemoteBridgeRequest::Approve { pane_id, approval_id: approval_id.to_owned(), action })
 }
 
 fn parse_send_action(req: &HttpRequest, pane_id: String) -> Result<RemoteBridgeRequest, HttpResponse> {

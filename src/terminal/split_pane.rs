@@ -613,16 +613,16 @@ fn range_gap(a_start: i32, a_end: i32, b_start: i32, b_end: i32) -> i32 {
 
 fn axis_metrics(src: PaneRect, dst: PaneRect, dir: FocusDir) -> Option<(i32, i32, i32)> {
     match dir {
-        FocusDir::Left if dst.cx() < src.cx() && dst.x < src.x => {
+        FocusDir::Left if dst.x + dst.w <= src.x => {
             Some((src.x - (dst.x + dst.w), range_gap(src.y, src.y + src.h, dst.y, dst.y + dst.h), (dst.cy() - src.cy()).abs()))
         }
-        FocusDir::Right if dst.cx() > src.cx() && dst.x + dst.w > src.x + src.w => {
+        FocusDir::Right if dst.x >= src.x + src.w => {
             Some((dst.x - (src.x + src.w), range_gap(src.y, src.y + src.h, dst.y, dst.y + dst.h), (dst.cy() - src.cy()).abs()))
         }
-        FocusDir::Up if dst.cy() < src.cy() && dst.y < src.y => {
+        FocusDir::Up if dst.y + dst.h <= src.y => {
             Some((src.y - (dst.y + dst.h), range_gap(src.x, src.x + src.w, dst.x, dst.x + dst.w), (dst.cx() - src.cx()).abs()))
         }
-        FocusDir::Down if dst.cy() > src.cy() && dst.y + dst.h > src.y + src.h => {
+        FocusDir::Down if dst.y >= src.y + src.h => {
             Some((dst.y - (src.y + src.h), range_gap(src.x, src.x + src.w, dst.x, dst.x + dst.w), (dst.cx() - src.cx()).abs()))
         }
         _ => None,
@@ -638,7 +638,7 @@ pub fn pick_neighbor_rect(
         .iter()
         .filter_map(|&(idx, rect)| {
             let (primary, cross, center) = axis_metrics(src, rect, dir)?;
-            let key = (primary.max(0), cross, center / 16, rect.y, rect.x);
+            let key = (primary, cross, center / 16, rect.y, rect.x);
             Some((key, idx))
         })
         .min_by_key(|&(key, _)| key)
@@ -1433,8 +1433,11 @@ mod tests {
         ];
         assert_eq!(pick_neighbor_rect(grid[0].1, &grid[1..], FocusDir::Right), Some(1));
         assert_eq!(pick_neighbor_rect(grid[1].1, &grid[..1], FocusDir::Left), Some(0));
-        assert_eq!(pick_neighbor_rect(grid[1].1, &grid[2..], FocusDir::Down), Some(2));
-        assert_eq!(pick_neighbor_rect(grid[2].1, &grid[1..2], FocusDir::Up), Some(1));
+        // The full-height left pane is a horizontal neighbor only.
+        assert_eq!(pick_neighbor_rect(grid[1].1, &grid, FocusDir::Down), Some(2));
+        assert_eq!(pick_neighbor_rect(grid[2].1, &grid, FocusDir::Up), Some(1));
+        assert_eq!(pick_neighbor_rect(grid[1].1, &grid, FocusDir::Up), None);
+        assert_eq!(pick_neighbor_rect(grid[2].1, &grid, FocusDir::Down), None);
     }
 
     fn verify_dir_focus_cycle(panes: &mut TabPanes, scroll1: *mut GtkWidget, vte1: *mut GtkWidget, vte2: *mut GtkWidget, vte3: *mut GtkWidget) {

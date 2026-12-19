@@ -109,6 +109,7 @@ pub struct PaneRecord {
     pub osc_title: String,
     pub remote_tmux: Option<(String, String, String, String)>,
     pub approval_snippet: Option<String>,
+    approval_id: Option<String>,
     pub telemetry: SessionTelemetry,
     pub last_exit_code: Option<i32>,
     pub hook_state: Option<PaneHookState>,
@@ -153,6 +154,7 @@ impl PaneRecord {
             osc_title: String::new(),
             remote_tmux: None,
             approval_snippet: None,
+            approval_id: None,
             telemetry: SessionTelemetry::default(),
             last_exit_code: None,
             hook_state: None,
@@ -227,6 +229,7 @@ impl PaneRecord {
         }
         if next != WorkState::NeedsApproval {
             self.approval_snippet = None;
+            self.approval_id = None;
         }
         self.state = next;
     }
@@ -316,6 +319,9 @@ impl PaneRecord {
         }
         let prev = hook.state;
         self.hook_state = None;
+        if matches!(prev, HookState::Waiting | HookState::Error) {
+            self.approval_id = None;
+        }
         if prev == HookState::Working && self.state == WorkState::Working {
             self.set_state(WorkState::Idle, now);
         }
@@ -336,8 +342,38 @@ impl PaneRecord {
 
     pub fn set_approval(&mut self, snippet: Option<String>, unread: bool, now: Instant) {
         self.set_state(WorkState::NeedsApproval, now);
+        static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
+        let epoch = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let seq = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
+        self.approval_id = Some(format!("{epoch:x}-{seq:x}"));
         self.approval_snippet = snippet;
         self.unread = unread;
+    }
+
+    pub fn pending_approval(&self, now: Instant) -> Option<&str> {
+        if self.child_pid <= 0 || self.state != WorkState::NeedsApproval {
+            return None;
+        }
+        if self.hook_state.as_ref().is_some_and(|h| h.state != HookState::Waiting || h.is_expired(now)) {
+            return None;
+        }
+        self.approval_id.as_deref()
+    }
+
+    pub fn consume_approval(&mut self, expected: &str, now: Instant) -> bool {
+        if self.pending_approval(now) != Some(expected) {
+            return false;
+        }
+        self.dismiss_approval(now);
+        true
+    }
+
+    pub fn dismiss_approval(&mut self, now: Instant) {
+        if self.pending_approval(now).is_some() {
+            self.clear_hook_state();
+            self.set_state(WorkState::Working, now);
+            self.unread = false;
+        }
     }
 
     pub fn record_exit(&mut self, code: i32) {
@@ -383,6 +419,7 @@ impl PaneRecord {
         self.telemetry = SessionTelemetry::default();
         self.osc_title.clear();
         self.approval_snippet = None;
+        self.approval_id = None;
         self.state = WorkState::Idle;
         self.work_started_at = None;
         self.unread = false;
@@ -585,6 +622,23 @@ mod tests {
             rec.state = state;
         }
         id
+    }
+
+    #[test]
+    fn approvals_are_single_use_even_when_questions_repeat() {
+        let mut reg = PaneRegistry::default();
+        let id = sample_pane(&mut reg, 1, WorkState::Idle);
+        let p = reg.get_mut(id).unwrap();
+        let now = Instant::now();
+        p.set_approval(Some("Proceed?".into()), true, now);
+        let first = p.pending_approval(now).unwrap().to_owned();
+        p.set_approval(Some("Proceed?".into()), true, now);
+        let second = p.pending_approval(now).unwrap().to_owned();
+        assert!(!p.consume_approval(&first, now));
+        assert!(p.consume_approval(&second, now));
+        assert!(!p.consume_approval(&second, now));
+        p.apply_hook_state(HookState::Waiting, None, None, false, now);
+        assert!(p.pending_approval(now + HOOK_WAITING_TTL).is_none());
     }
 
     #[test]

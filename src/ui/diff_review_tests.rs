@@ -388,6 +388,35 @@ fn empty_diff_result(scope: &str) -> DiffLoadResult {
 }
 
 #[test]
+fn review_tracks_file_contents_and_isolates_queues() {
+    with_headless_gtk(|| {
+        let win = mount_isolated_panel_window();
+        let local = |name: &str| DiffTarget::Local {
+            repo_root: PathBuf::from(name), label: name.into(), origin: None,
+        };
+        load_sample_into_panel(local("alpha"), "working tree", None);
+        PANEL.with_borrow_mut(|slot| {
+            let p = slot.as_mut().unwrap();
+            p.reviewed_files.extend(p.files.iter().map(|f| f.display_path.clone()));
+            p.apply_loaded_result(DiffLoadResult {
+                raw_diff: sample_diff().replace("let new = 2", "let new = 4"),
+                scope_label: "working tree".into(), truncated: false,
+            });
+            assert_eq!(p.reviewed_files.len(), 2);
+            assert!(!p.reviewed_files.contains("src/alpha.rs"));
+            p.comments = sample_review_comments();
+            p.change_scope(local("beta"), DiffMode::WorkingTree);
+            assert!(p.comments.is_empty() && p.files.is_empty());
+            p.change_scope(local("alpha"), DiffMode::Staged);
+            assert!(p.comments.is_empty());
+            p.change_scope(local("alpha"), DiffMode::WorkingTree);
+            assert_eq!(p.comments.len(), 2);
+        });
+        unsafe { gtk_widget_destroy(win) };
+    });
+}
+
+#[test]
 fn stale_async_diff_cannot_overwrite_or_reopen_closed_panel() {
     with_headless_gtk(|| {
         let win = mount_isolated_panel_window();

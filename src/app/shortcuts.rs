@@ -168,15 +168,16 @@ pub(crate) fn route_swarm_escape(keyval: c_uint) -> bool {
 }
 
 extern "C" fn on_window_key_press(
-    _win: *mut GtkWidget,
+    widget: *mut GtkWidget,
     event: *const GdkEvent,
-    _data: *mut c_void,
+    data: *mut c_void,
 ) -> c_int {
     let Some((keyval, state, keycode)) = extract_key_event(event) else {
         return 0;
     };
+    let Some(win) = app_state::with_app(|app| app.win) else { return 0 };
     for route in [crate::markdown::route_key, crate::diff_review::route_key, crate::files::drawer::route_key] {
-        if let Some(r) = route(_win, keyval, state) {
+        if let Some(r) = route(win, keyval, state) {
             return r;
         }
     }
@@ -188,7 +189,20 @@ extern "C" fn on_window_key_press(
             return handled;
         }
     }
-    dispatch_global_key(keyval, state, keycode)
+    let handled = dispatch_global_key(keyval, state, keycode);
+    if handled == 0 && widget != win && matches!(keyval, 0xff0d | 0xff8d | 0xff1b | 0x79 | 0x6e | 0x59 | 0x4e) {
+        dismiss_local_approval(data as usize, widget);
+    }
+    handled
+}
+
+fn dismiss_local_approval(sid: usize, widget: *mut GtkWidget) {
+    app_state::with_app_mut(|app| {
+        let session = app.sessions.iter_mut().find(|s| s.id == sid)?;
+        let pane = session.pane_registry.by_vte_mut(widget)?;
+        pane.dismiss_approval(std::time::Instant::now());
+        Some(())
+    });
 }
 
 pub(crate) fn jump_next_attention() {

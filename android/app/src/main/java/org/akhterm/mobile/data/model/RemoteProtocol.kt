@@ -134,6 +134,7 @@ data class RemotePaneSummary(
     val unread: Boolean = false,
     @SerialName("preview_lines") val previewLines: List<String> = emptyList(),
     @SerialName("approval_snippet") val approvalSnippet: String? = null,
+    @SerialName("approval_id") val approvalId: String? = null,
     @SerialName("approval_kind") val approvalKind: ApprovalKind? = null,
 )
 
@@ -154,6 +155,7 @@ data class PaneTailResponse(
     val seq: Long,
     val state: PaneState,
     @SerialName("approval_snippet") val approvalSnippet: String? = null,
+    @SerialName("approval_id") val approvalId: String? = null,
     @SerialName("approval_kind") val approvalKind: ApprovalKind? = null,
     val lines: List<String> = emptyList(),
 )
@@ -168,6 +170,7 @@ data class AlertEvent(
     val state: PaneState,
     val title: String,
     val body: String,
+    @SerialName("approval_id") val approvalId: String? = null,
     @SerialName("approval_kind") val approvalKind: ApprovalKind? = null,
     @SerialName("desktop_focused") val desktopFocused: Boolean,
     @SerialName("should_notify") val shouldNotify: Boolean,
@@ -180,6 +183,7 @@ data class HeartbeatEvent(
 
 @Serializable
 data class ApproveRequest(
+    @SerialName("approval_id") val approvalId: String,
     val action: ApprovalAction,
 )
 

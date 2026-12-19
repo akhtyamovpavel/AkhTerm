@@ -193,12 +193,14 @@ fun InboxScreen(
         }
     }
 
-    fun quickApprove(paneId: String, action: ApprovalAction) {
+    fun quickApprove(pane: RemotePaneSummary, action: ApprovalAction) {
+        val paneId = pane.paneId
         if (paneId in busyPaneIds) return
+        val approvalId = pane.approvalId ?: return
         scope.launch {
             busyPaneIds = busyPaneIds + paneId
             try {
-                repository.approve(paneId, action).onFailure { err ->
+                repository.approve(paneId, action, approvalId).onFailure { err ->
                     err.message?.let { snackbarHostState.showSnackbar(it) }
                 }
             } finally {
@@ -456,8 +458,8 @@ fun InboxScreen(
                                     nowSecs = nowSecs,
                                     busyPaneIds = busyPaneIds,
                                     onOpenPane = onOpenPane,
-                                    onQuickApprove = { id -> quickApprove(id, ApprovalAction.YES) },
-                                    onQuickReject = { id -> quickApprove(id, ApprovalAction.NO) },
+                                    onQuickApprove = { pane -> quickApprove(pane, ApprovalAction.YES) },
+                                    onQuickReject = { pane -> quickApprove(pane, ApprovalAction.NO) },
                                 )
                             }
                         }
@@ -476,8 +478,8 @@ fun InboxScreen(
                                         nowSecs = nowSecs,
                                         busyPaneIds = busyPaneIds,
                                         onOpenPane = onOpenPane,
-                                        onQuickApprove = { id -> quickApprove(id, ApprovalAction.YES) },
-                                        onQuickReject = { id -> quickApprove(id, ApprovalAction.NO) },
+                                        onQuickApprove = { pane -> quickApprove(pane, ApprovalAction.YES) },
+                                        onQuickReject = { pane -> quickApprove(pane, ApprovalAction.NO) },
                                     )
                                 }
                             }
@@ -566,8 +568,8 @@ private fun PaneGroupSurface(
     nowSecs: Long,
     busyPaneIds: Set<String>,
     onOpenPane: (String) -> Unit,
-    onQuickApprove: (String) -> Unit,
-    onQuickReject: (String) -> Unit,
+    onQuickApprove: (RemotePaneSummary) -> Unit,
+    onQuickReject: (RemotePaneSummary) -> Unit,
 ) {
     val colors = LocalAkhTermColors.current
     val groupShape = RoundedCornerShape(12.dp)
@@ -584,8 +586,8 @@ private fun PaneGroupSurface(
                 nowSecs = nowSecs,
                 isBusy = pane.paneId in busyPaneIds,
                 onClick = { onOpenPane(pane.paneId) },
-                onQuickApprove = { onQuickApprove(pane.paneId) },
-                onQuickReject = { onQuickReject(pane.paneId) },
+                onQuickApprove = { onQuickApprove(pane) },
+                onQuickReject = { onQuickReject(pane) },
             )
             if (index < panes.lastIndex) {
                 HorizontalDivider(
@@ -869,7 +871,7 @@ private fun PaneRow(
                     ZincCompactActionButton(
                         text = stringResource(R.string.action_approve),
                         onClick = onQuickApprove,
-                        enabled = !isBusy,
+                        enabled = !isBusy && !pane.approvalId.isNullOrEmpty(),
                         icon = Icons.Rounded.Check,
                         containerColor = colors.waiting,
                         contentColor = Color(0xFF0A0A0C),
@@ -878,7 +880,7 @@ private fun PaneRow(
                     ZincCompactActionButton(
                         text = stringResource(R.string.action_no),
                         onClick = onQuickReject,
-                        enabled = !isBusy,
+                        enabled = !isBusy && !pane.approvalId.isNullOrEmpty(),
                         icon = Icons.Rounded.Close,
                         containerColor = Color.Transparent,
                         borderColor = colors.border,

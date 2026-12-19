@@ -246,15 +246,14 @@ fn format_shell_argv(argv: &[String]) -> String {
     argv.iter().map(|a| shell_quote(a)).collect::<Vec<_>>().join(" ")
 }
 
-fn format_export_prefix(proxy_env: &[(String, String)]) -> String {
-    if proxy_env.is_empty() {
-        return String::new();
+fn resume_app(mut argv: Vec<String>) -> Vec<String> {
+    // Only the plain named-session form is safe to convert to attach-or-create.
+    if let [program, command, flag, _] = argv.as_slice() {
+        if exe_basename(program) == "tmux" && matches!(command.as_str(), "new" | "new-session") && flag == "-s" {
+            argv.insert(2, "-A".into());
+        }
     }
-    let pairs: Vec<String> = proxy_env
-        .iter()
-        .map(|(k, v)| format!("{k}={}", shell_quote(v)))
-        .collect();
-    format!("export {} && ", pairs.join(" "))
+    argv
 }
 
 impl PaneRestoreSpec {
@@ -277,11 +276,11 @@ impl PaneRestoreSpec {
         let clean = self.sanitized();
         let argv = match &clean.agent {
             Some(agent) => agent.build_argv(),
-            None if !clean.app_argv.is_empty() => clean.app_argv.clone(),
+            None if !clean.app_argv.is_empty() => resume_app(clean.app_argv),
             None => return None,
         };
-        let prefix = format_export_prefix(&clean.proxy_env);
-        Some(format!(" {prefix}{}\n", format_shell_argv(&argv)))
+        // The child already inherits proxy variables at spawn. Keep values out of VTE output.
+        Some(format!(" {}\n", format_shell_argv(&argv)))
     }
 
     pub fn push_tokens(&self, tab_idx: usize, pane_idx: usize, out: &mut Vec<String>) {
@@ -411,11 +410,18 @@ mod tests {
     use crate::tabs::{SplitOrientation, SplitTree, Tab, TabMeta, TabsState};
 
     #[test]
+    fn named_tmux_restore_reuses_live_session() {
+        let argv = ["tmux", "new-session", "-s", "work"].map(String::from).to_vec();
+        let spec = PaneRestoreSpec { app_argv: argv, ..Default::default() };
+        assert_eq!(spec.build_launch_command().unwrap().trim(), "'tmux' 'new-session' '-A' '-s' 'work'");
+    }
+
+    #[test]
     fn builds_bound_session_resume_commands_for_agy_and_all_agents() {
         let agy = sample_agy_spec("7842b86b-6539-4591-93af-75709ae0ded4");
         assert_eq!(
             agy.build_launch_command().as_deref(),
-            Some(" export HTTP_PROXY='http://127.0.0.1:7890' HTTPS_PROXY='https://proxy.example:8443' && 'agy' '--model' 'gemini-3' '--conversation' '7842b86b-6539-4591-93af-75709ae0ded4'\n")
+            Some(" 'agy' '--model' 'gemini-3' '--conversation' '7842b86b-6539-4591-93af-75709ae0ded4'\n")
         );
         verify_other_agent_argvs();
     }

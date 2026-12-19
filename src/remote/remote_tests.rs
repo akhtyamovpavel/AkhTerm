@@ -8,9 +8,7 @@ use std::time::Duration;
 
 use crate::app_state;
 use crate::ffi::gtk_widget_show_all;
-use crate::pane_registry::PaneId;
 use crate::proc_radar::tests::{pump_gtk_events, with_headless_gtk};
-use crate::remote::http::{RemoteBridgeRequest as Req, RemoteBridgeResponse as Resp};
 use crate::remote::qr::encode_qr;
 use crate::remote::server::RemoteServer;
 use crate::remote::wire;
@@ -38,33 +36,13 @@ fn run_bridged(srv: &RemoteServer, method: &'static str, path: String, token: &s
     let handle = thread::spawn(move || send_http(port, method, &path, Some(&tok), &b));
     for _ in 0..80 {
         for pending in srv.drain_pending() {
-            let resp = dispatch_test_req(pending.request.clone());
-            pending.respond(resp);
+            pending.respond_with(wire::dispatch_bridge);
         }
         pump_gtk_events();
         if handle.is_finished() { break; }
         thread::sleep(Duration::from_millis(20));
     }
     handle.join().expect("http thread")
-}
-
-fn feed_test_pane(pane_id: &str, text: &str, enter: bool) -> Resp {
-    let pid = pane_id.parse::<u64>().unwrap();
-    let vte = app_state::with_app(|a| a.sessions[0].pane_registry.get(PaneId::new(pid)).map(|p| p.vte)).flatten().unwrap();
-    let payload = if enter { format!("{text}\r") } else { text.to_owned() };
-    crate::file_drop::feed_vte_text(vte, &payload, false);
-    Resp::OkJson("{\"ok\":true}".into())
-}
-
-fn dispatch_test_req(req: Req) -> Resp {
-    match req {
-        Req::Status => Resp::Status(app_state::with_app(wire::collect_remote_status).unwrap()),
-        Req::Tail { pane_id, lines } => wire::capture_pane_tail(&pane_id, lines).map_or_else(Resp::NotFound, Resp::Tail),
-        Req::Send { pane_id, text, enter } => feed_test_pane(&pane_id, &text, enter),
-        Req::Key { pane_id, key } => wire::send_pane_key(&pane_id, key).map_or_else(Resp::NotFound, |()| Resp::OkJson("{\"ok\":true}".into())),
-        Req::Approve { .. } | Req::Focus { .. } => Resp::OkJson("{\"ok\":true}".into()),
-        Req::V2(v2) => crate::remote_api_v2::dispatch_v2_bridge(v2),
-    }
 }
 
 fn pair_via_qr(srv: &RemoteServer) -> String {
@@ -97,6 +75,37 @@ fn wait_for_tail_marker(srv: &RemoteServer, token: &str, pane_id: &str, marker: 
     panic!("VTE tail did not return {marker}");
 }
 
+fn split_with_pending_question() -> crate::remote::protocol::RemoteStatusResponse {
+    session_ops::split_active_tab(crate::ffi::GTK_ORIENTATION_HORIZONTAL);
+    pump_gtk_events();
+    app_state::with_app_mut(|app| {
+        let s = &mut app.sessions[0];
+        let now = std::time::Instant::now();
+        let panes = s.pane_registry.panes_mut();
+        let target = panes[0].id;
+        panes[1].set_state(crate::session::WorkState::Idle, now);
+        crate::pane_radar::apply_pane_hook_notification(
+            s, target, crate::ctl_protocol::HookState::Waiting, None, Some("Proceed?".into()), false, now,
+        );
+        wire::collect_remote_status(app)
+    }).unwrap()
+}
+
+fn verify_split_approval(srv: &RemoteServer, token: &str) {
+    let status = split_with_pending_question();
+    let (a, b) = (&status.panes[0], &status.panes[1]);
+    assert_eq!(b.state, "idle");
+    assert!(b.approval_id.is_none());
+    let request = a.approval_id.as_ref().unwrap();
+    let tail = wire::capture_pane_tail(&a.pane_id, 10).unwrap();
+    assert_eq!(tail.approval_id.as_ref(), Some(request));
+    let body = format!(r#"{{"action":"enter","approval_id":"{request}"}}"#);
+    let reply = |id: &str| run_bridged(srv, "POST", format!("/api/v1/panes/{id}/approve"), token, &body).0;
+    assert_eq!(reply(&b.pane_id), 409);
+    assert_eq!(reply(&a.pane_id), 200);
+    assert_eq!(reply(&a.pane_id), 409);
+}
+
 fn run_e2e_remote_checks() {
     let store = std::env::temp_dir().join(format!("akhterm-e2e-remote-{}.json", std::process::id()));
     let _ = std::fs::remove_file(&store);
@@ -112,6 +121,7 @@ fn run_e2e_remote_checks() {
     assert_eq!(run_bridged(&srv, "POST", send_path, &token, "{\"text\":\"echo Привет_Remote_OK\",\"enter\":true}").0, 200);
     wait_for_tail_marker(&srv, &token, &pane_id, "Привет_Remote_OK");
     assert_eq!(run_bridged(&srv, "POST", format!("/api/v1/panes/{pane_id}/key"), &token, "{\"key\":\"ctrl_c\"}").0, 200);
+    verify_split_approval(&srv, &token);
     assert_eq!(send_http(srv.port(), "POST", "/api/v1/unpair", Some(&token), "{}").0, 200);
     assert_eq!(send_http(srv.port(), "GET", "/api/v1/status", Some(&token), "").0, 401);
 

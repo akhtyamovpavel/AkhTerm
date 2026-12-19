@@ -144,6 +144,7 @@ pub struct RemotePaneSummary {
     pub unread: bool,
     pub preview_lines: Vec<String>,
     pub approval_snippet: Option<String>,
+    pub approval_id: Option<String>,
     pub approval_kind: Option<ApprovalKind>,
     pub steps: Vec<RemoteStep>,
     pub active_tool: Option<String>,
@@ -166,6 +167,7 @@ pub struct PaneTailResponse {
     pub seq: u64,
     pub state: String,
     pub approval_snippet: Option<String>,
+    pub approval_id: Option<String>,
     pub approval_kind: Option<ApprovalKind>,
     pub lines: Vec<String>,
 }
@@ -180,6 +182,7 @@ pub struct AlertEvent {
     pub state: String,
     pub title: String,
     pub body: String,
+    pub approval_id: Option<String>,
     pub approval_kind: Option<ApprovalKind>,
     pub desktop_focused: bool,
     pub should_notify: bool,
@@ -233,6 +236,7 @@ fn push_pane_runtime(out: &mut Vec<(String, JsonVal)>, p: &RemotePaneSummary) {
     out.push(("context_badge".into(), j_opt_str(&p.context_badge)));
     out.push(("unread".into(), JsonVal::Bool(p.unread)));
     out.push(("preview_lines".into(), j_str_array(&p.preview_lines)));
+    out.push(("approval_id".into(), j_opt_str(&p.approval_id)));
     out.push(("approval_snippet".into(), j_opt_str(&p.approval_snippet)));
     out.push(("approval_kind".into(), j_opt_kind(p.approval_kind)));
     out.push(("steps".into(), steps_json(&p.steps)));
@@ -266,6 +270,7 @@ pub fn encode_tail_json(t: &PaneTailResponse) -> String {
         ("pane_id".into(), j_str(&t.pane_id)),
         ("seq".into(), JsonVal::Number(t.seq.to_string())),
         ("state".into(), j_str(&t.state)),
+        ("approval_id".into(), j_opt_str(&t.approval_id)),
         ("approval_snippet".into(), j_opt_str(&t.approval_snippet)),
         ("approval_kind".into(), j_opt_kind(t.approval_kind)),
         ("lines".into(), j_str_array(&t.lines)),
@@ -283,6 +288,7 @@ pub fn encode_alert_json(a: &AlertEvent) -> String {
         ("state".into(), j_str(&a.state)),
         ("title".into(), j_str(&a.title)),
         ("body".into(), j_str(&a.body)),
+        ("approval_id".into(), j_opt_str(&a.approval_id)),
         ("approval_kind".into(), j_opt_kind(a.approval_kind)),
         ("desktop_focused".into(), JsonVal::Bool(a.desktop_focused)),
         ("should_notify".into(), JsonVal::Bool(a.should_notify)),
@@ -326,7 +332,7 @@ mod tests {
             elapsed_secs: Some(42), last_activity_unix: Some(1_765_000_000),
             context_badge: Some("ctx 40k · cache 80%".into()),
             unread: true, preview_lines: vec!["Run test?".into()],
-            approval_snippet: Some("Run test?".into()), approval_kind: Some(ApprovalKind::TuiMenu),
+            approval_id: Some("test-1".into()), approval_snippet: Some("Run test?".into()), approval_kind: Some(ApprovalKind::TuiMenu),
             steps: Vec::new(), active_tool: None, active_subagents: 0,
         }
     }

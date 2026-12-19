@@ -100,7 +100,7 @@ fn headless_broadway_renders_conflict_banner_and_topbar_conflict_class() {
             repo_name: "repo".into(), branch_badge: "main".into(), is_worktree: false,
             state: crate::session::WorkState::Working, elapsed_secs: Some(5),
             context_badge: None, cost_usd: None, activity_line: None,
-            preview_lines: Vec::new(), approval_line: None, conflict_summary: None,
+            preview_lines: Vec::new(), approval_id: None, approval_line: None, conflict_summary: None,
         }];
         annotate_swarm_cards(&mut cards, &report, UiLocale::Ru);
         let cb = crate::swarm_view::SwarmCallbacks::default();

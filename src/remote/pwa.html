@@ -309,7 +309,7 @@ async function api(path,body){
 }
 function showPair(msg){
   if(es){es.close();es=null;}
-  activePaneId=null;lastEventId=0;statusData=null;paneArtifacts=[];
+  switchPane(null);drafts.clear();lastEventId=0;statusData=null;paneArtifacts=[];
   clearPendingUpload();closeLightbox();
   $('pairView').classList.remove('hide');$('inboxView').classList.add('hide');$('paneView').classList.add('hide');
   $('unpairBtn').classList.add('hide');$('backBtn').classList.add('hide');
@@ -357,10 +357,11 @@ function startStream(){
   es=new EventSource('/api/v2/events'+(qs.length?'?'+qs.join('&'):''));
   es.onopen=()=>setConn('Connected','ok');
   es.onerror=()=>{setConn('Reconnecting...','warn');probeAuthOnSseError();};
+  const stream=es;
   const track=e=>{if(e.lastEventId){const n=Number(e.lastEventId);if(Number.isFinite(n)&&n>0)lastEventId=n;}};
-  es.addEventListener('snapshot',e=>{track(e);setConn('Connected','ok');statusData=JSON.parse(e.data);renderInbox();renderPaneHeader();});
-  es.addEventListener('pane_tail',e=>{track(e);const t=JSON.parse(e.data);if(t.pane_id===activePaneId)renderTail(t);});
-  es.addEventListener('alert',e=>{track(e);const a=JSON.parse(e.data);if(a.should_notify&&typeof Notification!=='undefined'&&Notification.permission==='granted')new Notification(a.title,{body:a.body});});
+  es.addEventListener('snapshot',e=>{if(stream!==es)return;track(e);setConn('Connected','ok');statusData=JSON.parse(e.data);renderInbox();renderPaneHeader();});
+  es.addEventListener('pane_tail',e=>{if(stream!==es)return;track(e);const t=JSON.parse(e.data);if(t.pane_id===activePaneId)renderTail(t);});
+  es.addEventListener('alert',e=>{if(stream!==es)return;track(e);const a=JSON.parse(e.data);if(a.should_notify&&typeof Notification!=='undefined'&&Notification.permission==='granted')new Notification(a.title,{body:a.body});});
 }
 function renderPaneCard(p,stateWords,dotCls){
   const st=['waiting','working','done','error','idle'].includes(p.state)?p.state:'idle';
@@ -375,10 +376,10 @@ function renderPaneCard(p,stateWords,dotCls){
     +'<div class="pane-title">'+esc(p.tab_title||('Pane #'+p.pane_id))+'</div>'
     +(parts.length?'<div class="meta">'+esc(parts.join('  ·  '))+'</div>':'')
     +(prev?'<pre class="preview">'+prev+'</pre>':'')
-    +(st==='waiting'?(p.approval_snippet?'<div class="approval-snippet">'+esc(p.approval_snippet)+'</div>':'')
+    +(st==='waiting'&&p.approval_id?(p.approval_snippet?'<div class="approval-snippet">'+esc(p.approval_snippet)+'</div>':'')
       +'<div class="row" style="margin-top:10px" onclick="event.stopPropagation()">'
-      +'<button class="amber" style="flex:1" onclick="approveId(\''+esc(p.pane_id)+'\',\'yes\')">Approve</button>'
-      +'<button class="ghost" onclick="approveId(\''+esc(p.pane_id)+'\',\'no\')">No</button></div>':'')
+      +'<button class="amber" style="flex:1" onclick="approveId(\''+esc(p.pane_id)+'\',\'yes\',\''+esc(p.approval_id)+'\')">Approve</button>'
+      +'<button class="ghost" onclick="approveId(\''+esc(p.pane_id)+'\',\'no\',\''+esc(p.approval_id)+'\')">No</button></div>':'')
     +'</div>';
 }
 function renderInbox(){
@@ -426,35 +427,49 @@ async function sendDispatch(){
   catch(e){$('v2ActionMsg').textContent=String(e.message||e);}
 }
 async function loadPaneDiff(){
-  if(!activePaneId)return;const pre=$('paneDiffPre');if(!pre)return;
+  const epoch=paneEpoch;if(!activePaneId)return;const pre=$('paneDiffPre');if(!pre)return;
   if(!pre.classList.contains('hide')){pre.classList.add('hide');return;}
-  try{const d=await api('/api/v2/panes/'+encodeURIComponent(activePaneId)+'/diff');pre.textContent=d.diff||'Working tree is clean';pre.classList.remove('hide');}
-  catch(e){$('paneCpMsg').textContent=String(e.message||e);}
+  try{const d=await api('/api/v2/panes/'+encodeURIComponent(activePaneId)+'/diff');if(epoch!==paneEpoch)return;pre.textContent=d.diff||'Working tree is clean';pre.classList.remove('hide');}
+  catch(e){if(epoch===paneEpoch)$('paneCpMsg').textContent=String(e.message||e);}
 }
 async function undoPaneCp(){
-  if(!activePaneId)return;
-  try{const r=await api('/api/v2/panes/'+encodeURIComponent(activePaneId)+'/checkpoints/undo',{});$('paneCpMsg').textContent='Restored '+r.short_sha;}
-  catch(e){$('paneCpMsg').textContent=String(e.message||e);}
+  const epoch=paneEpoch;if(!activePaneId)return;
+  try{const r=await api('/api/v2/panes/'+encodeURIComponent(activePaneId)+'/checkpoints/undo',{});if(epoch!==paneEpoch)return;$('paneCpMsg').textContent='Restored '+r.short_sha;}
+  catch(e){if(epoch===paneEpoch)$('paneCpMsg').textContent=String(e.message||e);}
+}
+const drafts=new Map();
+let paneEpoch=0,tailSeq=-1,approvalId=null;
+function switchPane(id){
+  const input=$('promptInput');
+  if(activePaneId&&input.value)drafts.set(activePaneId,input.value);
+  input.value=drafts.get(id)||'';
+  drafts.delete(id);
+  activePaneId=id;tailSeq=-1;approvalId=null;paneArtifacts=[];
+  $('paneTitle').textContent=id?'Pane #'+id:'';
+  $('paneMeta').textContent='';$('paneTail').textContent='';
+  $('approvalBar').classList.add('hide');
+  return ++paneEpoch;
 }
 async function openPane(id){
-  activePaneId=id;paneArtifacts=[];clearPendingUpload();closeLightbox();startStream();renderPaneHeader();
+  const epoch=switchPane(id);clearPendingUpload();closeLightbox();startStream();renderPaneHeader();
   $('paneDiffPre').classList.add('hide');$('paneArtifactsStrip').classList.add('hide');$('paneCpMsg').textContent='';
   $('paneArtBtn').textContent='Artifacts';
-  try{const t=await api('/api/v1/panes/'+encodeURIComponent(id)+'/tail?lines=120');if(activePaneId===id)renderTail(t,true);}catch(_){}
-  loadPaneArtifacts(false);
+  try{const t=await api('/api/v1/panes/'+encodeURIComponent(id)+'/tail?lines=120');if(epoch===paneEpoch)renderTail(t,true);}
+  catch(e){if(epoch===paneEpoch&&tailSeq<0)$('paneCpMsg').textContent=String(e.message||e);}
+  if(epoch===paneEpoch)loadPaneArtifacts(false);
 }
-function closePane(){activePaneId=null;clearPendingUpload();closeLightbox();startStream();}
+function closePane(){switchPane(null);clearPendingUpload();closeLightbox();startStream();}
 function fmtBytes(n){if(!n||n<1024)return (n||0)+' B';if(n<1048576)return Math.round(n/1024)+' KB';return (n/1048576).toFixed(1)+' MB';}
 async function loadPaneArtifacts(showStrip){
-  const targetId=activePaneId;if(!targetId)return;
+  const epoch=paneEpoch,targetId=activePaneId;if(!targetId)return;
   try{
     const r=await api('/api/v2/panes/'+encodeURIComponent(targetId)+'/artifacts');
-    if(activePaneId!==targetId)return;
+    if(epoch!==paneEpoch)return;
     paneArtifacts=r.artifacts||[];
     $('paneArtBtn').textContent=paneArtifacts.length?('Artifacts ('+paneArtifacts.length+')'):'Artifacts';
     renderArtifactsStrip();
     if(showStrip)$('paneArtifactsStrip').classList.remove('hide');
-  }catch(e){if(showStrip&&activePaneId===targetId)$('paneCpMsg').textContent=String(e.message||e);}
+  }catch(e){if(showStrip&&epoch===paneEpoch)$('paneCpMsg').textContent=String(e.message||e);}
 }
 function togglePaneArtifacts(){
   const box=$('paneArtifactsStrip');
@@ -525,32 +540,41 @@ function renderPaneHeader(){
   const p=(statusData.panes||[]).find(x=>x.pane_id===activePaneId);if(!p)return;
   $('paneTitle').textContent=p.tab_title||('Pane #'+p.pane_id);
   $('paneMeta').textContent=[p.agent,p.state,p.repo_name,p.branch_badge,p.context_badge].filter(Boolean).join('  ·  ');
-  $('approvalBar').classList.toggle('hide',p.state!=='waiting');
+  if(p.state!=='waiting'||p.approval_id!==approvalId)$('approvalBar').classList.add('hide');
 }
 function renderTail(t,forceBottom){
+  if(t.pane_id!==activePaneId||!Number.isSafeInteger(t.seq)||t.seq<=tailSeq)return;
+  tailSeq=t.seq;approvalId=t.state==='waiting'?t.approval_id:null;
   const pre=$('paneTail');
   const nearBottom=forceBottom||(pre.scrollHeight-pre.scrollTop-pre.clientHeight<40);
   pre.textContent=(t.lines||[]).join('\n');
   if(nearBottom)pre.scrollTop=pre.scrollHeight;
-  $('approvalBar').classList.toggle('hide',t.state!=='waiting');
+  $('approvalBar').classList.toggle('hide',!approvalId);
 }
-async function approve(action){if(activePaneId)await approveId(activePaneId,action);}
-async function approveId(id,action){
-  try{await api('/api/v1/panes/'+encodeURIComponent(id)+'/approve',{action});}
-  catch(e){const el=activePaneId?$('paneCpMsg'):$('v2ActionMsg');if(el)el.textContent=String(e.message||e);}
+async function approve(action){if(activePaneId)await approveId(activePaneId,action,approvalId);}
+async function approveId(id,action,approval_id){
+  const epoch=paneEpoch;if(!approval_id)return;
+  if(id===activePaneId){approvalId=null;$('approvalBar').classList.add('hide');}
+  try{await api('/api/v1/panes/'+encodeURIComponent(id)+'/approve',{action,approval_id});}
+  catch(e){if(epoch!==paneEpoch)return;const el=activePaneId?$('paneCpMsg'):$('v2ActionMsg');if(el)el.textContent=String(e.message||e);}
 }
 async function sendKey(key){
-  if(!activePaneId)return;
+  const epoch=paneEpoch;if(!activePaneId)return;
   try{await api('/api/v1/panes/'+encodeURIComponent(activePaneId)+'/key',{key});}
-  catch(e){$('paneCpMsg').textContent=String(e.message||e);}
+  catch(e){if(epoch===paneEpoch)$('paneCpMsg').textContent=String(e.message||e);}
 }
 async function sendPrompt(){
   const inp=$('promptInput'),text=inp.value;if(!activePaneId||sendingPrompt)return;
   if(pendingFile&&text.trim()){const p=text.trim();inp.value='';await uploadFileNow(pendingFile,p,true);return;}
   if(!text.trim())return;
+  const epoch=paneEpoch;
   sendingPrompt=true;inp.value='';
   try{await api('/api/v1/panes/'+encodeURIComponent(activePaneId)+'/send',{text,enter:true});}
-  catch(e){inp.value=text;$('paneCpMsg').textContent=String(e.message||e);}
+  catch(e){
+    if(epoch!==paneEpoch)return;
+    if(!inp.value)inp.value=text;
+    $('paneCpMsg').textContent=String(e.message||e)+(inp.value===text?'':' • Unsent: '+text);
+  }
   finally{sendingPrompt=false;}
 }
 function clearPendingUpload(){
@@ -587,7 +611,7 @@ function submitPendingUpload(kind){
   uploadFileNow(f,prompts[kind]||null,kind!=='path');
 }
 async function uploadFileNow(file,prompt,enter){
-  const targetId=activePaneId;if(!file||!targetId)return;
+  const epoch=paneEpoch,targetId=activePaneId;if(!file||!targetId)return;
   $('paneCpMsg').textContent='Uploading '+file.name+'...';
   try{
     let url='/api/v2/panes/'+encodeURIComponent(targetId)+'/upload?filename='+encodeURIComponent(file.name)+'&insert=1&enter='+(enter?'1':'0');
@@ -595,11 +619,11 @@ async function uploadFileNow(file,prompt,enter){
     const r=await fetch(url,{method:'POST',headers:{'Content-Type':file.type||'application/octet-stream'},body:file});
     if(r.status===401){showPair();return;}
     const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
-    if(activePaneId!==targetId)return;
-    clearPendingUpload();
+    if(epoch!==paneEpoch)return;
+    if(pendingFile===file)clearPendingUpload();
     $('paneCpMsg').textContent=(j.prompt_sent?'Sent with prompt: ':'Uploaded ')+(j.filename||file.name)+' -> '+j.path;
-    const t=await api('/api/v1/panes/'+encodeURIComponent(targetId)+'/tail?lines=120');if(activePaneId===targetId)renderTail(t,true);
-  }catch(e){if(activePaneId===targetId)$('paneCpMsg').textContent='Upload failed: '+String(e.message||e);}
+    const t=await api('/api/v1/panes/'+encodeURIComponent(targetId)+'/tail?lines=120');if(epoch===paneEpoch)renderTail(t,true);
+  }catch(e){if(epoch===paneEpoch)$('paneCpMsg').textContent='Upload failed: '+String(e.message||e);}
 }
 function unpair(){
   showPair('Disconnected.');

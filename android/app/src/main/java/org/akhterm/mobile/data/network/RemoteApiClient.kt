@@ -135,8 +135,9 @@ class RemoteApiClient(
         creds: PairedCredentials,
         paneId: String,
         action: ApprovalAction,
+        approvalId: String,
     ): Result<ApproveResponse> {
-        val body = RemoteJson.encodeToString(ApproveRequest(action = action))
+        val body = RemoteJson.encodeToString(ApproveRequest(approvalId, action))
             .toRequestBody(JSON_MEDIA_TYPE)
         return executeRequest(
             {

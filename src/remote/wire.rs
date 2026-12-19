@@ -40,7 +40,7 @@ pub struct RemoteRunningInfo {
 
 struct WatcherState {
     last_snapshot_json: String,
-    last_pane_states: HashMap<String, String>,
+    last_pane_states: HashMap<String, (String, Option<String>)>,
     last_tail_hashes: HashMap<String, String>,
     tail_seqs: HashMap<String, u64>,
     next_event_seq: u64,
@@ -181,6 +181,7 @@ pub fn revoke_device(device_id: &str) -> bool {
 }
 
 fn sync_topbar_widget() {
+    if crate::session_ops::is_closing() { return; }
     if let Some(m) = app_state::with_app(|app| app.remote_menu.clone()) {
         m.sync_state();
     }
@@ -272,14 +273,14 @@ fn collect_transition_alerts(w: &mut WatcherState, status: &RemoteStatusResponse
     let mut alerts = Vec::new();
     let mut next_map = HashMap::with_capacity(status.panes.len());
     for pane in &status.panes {
-        let prev = w.last_pane_states.get(&pane.pane_id).map(String::as_str);
-        let entered = prev.is_some() && prev != Some(pane.state.as_str());
+        let current = (pane.state.clone(), pane.approval_id.clone());
+        let entered = w.last_pane_states.get(&pane.pane_id).is_some_and(|prev| prev != &current);
         if entered && matches!(pane.state.as_str(), "waiting" | "done" | "error") {
             let seq = w.next_event_seq;
             w.next_event_seq += 1;
             alerts.push(build_alert_event(seq, pane, status.desktop_focused, status.mute_when_focused));
         }
-        next_map.insert(pane.pane_id.clone(), pane.state.clone());
+        next_map.insert(pane.pane_id.clone(), current);
     }
     w.last_pane_states = next_map;
     alerts
@@ -293,16 +294,16 @@ fn build_alert_event(seq: u64, pane: &RemotePaneSummary, desktop_focused: bool, 
     AlertEvent {
         event_id: format!("evt-{seq}"), pane_id: pane.pane_id.clone(), tab_title: pane.tab_title.clone(),
         agent: pane.agent.clone(), repo_name: pane.repo_name.clone(), state: pane.state.clone(),
-        title: format!("{} · {word}", pane.agent), body, approval_kind: pane.approval_kind,
+        title: format!("{} · {word}", pane.agent), body, approval_id: pane.approval_id.clone(), approval_kind: pane.approval_kind,
         desktop_focused, should_notify: escalated && !(mute && desktop_focused),
     }
 }
 
-fn dispatch_bridge(req: RemoteBridgeRequest) -> RemoteBridgeResponse {
+pub(super) fn dispatch_bridge(req: RemoteBridgeRequest) -> RemoteBridgeResponse {
     match req {
         RemoteBridgeRequest::Status => handle_status_req(),
         RemoteBridgeRequest::Tail { pane_id, lines } => handle_tail_req(&pane_id, lines),
-        RemoteBridgeRequest::Approve { pane_id, action } => handle_approve(&pane_id, action),
+        RemoteBridgeRequest::Approve { pane_id, approval_id, action } => handle_approve(&pane_id, &approval_id, action),
         RemoteBridgeRequest::Send { pane_id, text, enter } => handle_send(&pane_id, &text, enter),
         RemoteBridgeRequest::Key { pane_id, key } => handle_key(&pane_id, key),
         RemoteBridgeRequest::Focus { pane_id } => handle_focus_req(&pane_id),
@@ -330,7 +331,7 @@ fn handle_focus_req(pane_id: &str) -> RemoteBridgeResponse {
     }
 }
 
-fn state_label(s: &TermSession, p: &PaneRecord, now: Instant) -> String {
+fn state_label(p: &PaneRecord, now: Instant) -> String {
     if let Some(hook) = p.active_hook_state(now) {
         return hook.state.as_str().to_owned();
     }
@@ -338,7 +339,7 @@ fn state_label(s: &TermSession, p: &PaneRecord, now: Instant) -> String {
         WorkState::NeedsApproval => "waiting".into(),
         WorkState::Working => "working".into(),
         WorkState::Ready => "done".into(),
-        WorkState::Idle => if s.state == WorkState::NeedsApproval { "waiting" } else { "idle" }.into(),
+        WorkState::Idle => "idle".into(),
     }
 }
 
@@ -380,7 +381,7 @@ fn build_pane_summary(s: &TermSession, p: &PaneRecord, active_tab: bool, now: In
     let cwd = if p.cwd.is_empty() { s.cwd.as_str() } else { p.cwd.as_str() };
     let (repo_name, branch_badge, is_worktree) = resolve_repo(cwd, &s.title);
     let visible = read_vte_visible_text(p.vte);
-    let state = state_label(s, p, now);
+    let state = state_label(p, now);
     let (approval_snippet, approval_kind) = resolve_pane_approval(p, &state, &visible);
     let (steps, active_tool, active_subagents) = pane_remote_steps(p);
     let ssh_host = if !p.proc_info.ssh_host.is_empty() {
@@ -395,6 +396,7 @@ fn build_pane_summary(s: &TermSession, p: &PaneRecord, active_tab: bool, now: In
         state, elapsed_secs: p.live_turn_secs(now).or(p.last_turn_secs),
         last_activity_unix: (p.last_activity_unix > 0).then_some(p.last_activity_unix),
         context_badge: p.telemetry.snapshot().compact_context_badge(), unread: p.unread,
+        approval_id: p.pending_approval(now).map(str::to_owned),
         preview_lines: extract_preview_lines(&visible, 3), approval_snippet, approval_kind,
         steps, active_tool, active_subagents,
     }
@@ -450,15 +452,20 @@ fn read_pane_tail_text(vte: *mut GtkWidget, visible: &str, max_lines: usize) -> 
     tail_lines_from_text(source, max_lines)
 }
 
-fn lookup_pane_tail(target: PaneId, max_lines: usize) -> Option<(String, Option<String>, Option<ApprovalKind>, Vec<String>)> {
+fn lookup_pane_tail(target: PaneId, max_lines: usize) -> Option<PaneTailResponse> {
     app_state::with_app(|app| {
         let now = Instant::now();
         app.sessions.iter().find_map(|s| {
             let p = s.pane_registry.get(target)?;
             let visible = read_vte_visible_text(p.vte);
-            let state = state_label(s, p, now);
+            let state = state_label(p, now);
             let (snippet, kind) = resolve_pane_approval(p, &state, &visible);
-            Some((state, snippet, kind, read_pane_tail_text(p.vte, &visible, max_lines)))
+            Some(PaneTailResponse {
+                pane_id: target.raw().to_string(), seq: 0, state,
+                approval_id: p.pending_approval(now).map(str::to_owned),
+                approval_snippet: snippet, approval_kind: kind,
+                lines: read_pane_tail_text(p.vte, &visible, max_lines),
+            })
         })
     })
     .flatten()
@@ -466,10 +473,8 @@ fn lookup_pane_tail(target: PaneId, max_lines: usize) -> Option<(String, Option<
 
 fn read_pane_tail_unsequenced(pane_id: &str, max_lines: usize) -> Result<PaneTailResponse, String> {
     let raw_id = parse_pane_id_num(pane_id).ok_or_else(|| format!("invalid pane_id '{pane_id}'"))?;
-    let Some((state, approval_snippet, approval_kind, lines)) = lookup_pane_tail(PaneId::new(raw_id), max_lines) else {
-        return Err(format!("pane not found: {pane_id}"));
-    };
-    Ok(PaneTailResponse { pane_id: raw_id.to_string(), seq: 0, state, approval_snippet, approval_kind, lines })
+    lookup_pane_tail(PaneId::new(raw_id), max_lines)
+        .ok_or_else(|| format!("pane not found: {pane_id}"))
 }
 
 pub fn capture_pane_tail(pane_id: &str, max_lines: usize) -> Result<PaneTailResponse, String> {
@@ -478,33 +483,23 @@ pub fn capture_pane_tail(pane_id: &str, max_lines: usize) -> Result<PaneTailResp
     Ok(tail)
 }
 
-fn find_pane_vte_and_kind(pane_id: &str) -> Result<(*mut GtkWidget, Option<ApprovalKind>), String> {
-    let raw_id = parse_pane_id_num(pane_id).ok_or_else(|| format!("invalid pane_id '{pane_id}'"))?;
-    let target = PaneId::new(raw_id);
-    app_state::with_app_mut(|app| {
-        app.sessions.iter_mut().find_map(|s| {
-            let p = s.pane_registry.get_mut(target)?;
-            p.touch_activity();
-            let visible = read_vte_visible_text(p.vte);
-            let snippet = p.approval_snippet.clone().or_else(|| extract_approval_snippet(&visible));
-            Some((p.vte, Some(ApprovalKind::detect(snippet.as_deref()))))
-        })
-    })
-    .flatten()
-    .ok_or_else(|| format!("pane not found: {pane_id}"))
-}
-
 pub(crate) fn feed_bytes(vte: *mut GtkWidget, bytes: &[u8]) {
     if !vte.is_null() && !bytes.is_empty() {
         unsafe { vte_terminal_feed_child(vte, bytes.as_ptr().cast::<c_char>(), bytes.len() as isize) };
     }
 }
 
-fn handle_approve(pane_id: &str, action: ApproveAction) -> RemoteBridgeResponse {
-    let (vte, kind) = match find_pane_vte_and_kind(pane_id) {
-        Ok(pair) => pair,
-        Err(m) => return RemoteBridgeResponse::NotFound(m),
+fn handle_approve(pane_id: &str, expected: &str, action: ApproveAction) -> RemoteBridgeResponse {
+    let Some(id) = parse_pane_id_num(pane_id).map(PaneId::new) else {
+        return RemoteBridgeResponse::NotFound("Invalid pane".into());
     };
+    let destination = app_state::with_app_mut(|app| {
+        let pane = app.sessions.iter_mut().find_map(|s| s.pane_registry.get_mut(id))?;
+        let visible = read_vte_visible_text(pane.vte);
+        let (_, kind) = resolve_pane_approval(pane, "waiting", &visible);
+        pane.consume_approval(expected, Instant::now()).then_some((pane.vte, kind))
+    }).flatten();
+    let Some((vte, kind)) = destination else { return RemoteBridgeResponse::StaleApproval };
     feed_bytes(vte, action.to_bytes(kind));
     topbar::refresh_ui();
     RemoteBridgeResponse::OkJson(format!("{{\"ok\":true,\"pane_id\":\"{pane_id}\",\"action\":\"{}\"}}", action.as_str()))
@@ -512,13 +507,23 @@ fn handle_approve(pane_id: &str, action: ApproveAction) -> RemoteBridgeResponse 
 
 fn find_pane_vte(pane_id: &str) -> Option<*mut GtkWidget> {
     let target = PaneId::new(parse_pane_id_num(pane_id)?);
-    app_state::with_app(|app| app.sessions.iter().find_map(|s| s.pane_registry.get(target).map(|p| p.vte))).flatten()
+    app_state::with_app_mut(|app| {
+        let pane = app.sessions.iter_mut().find_map(|s| s.pane_registry.get_mut(target))?;
+        pane.touch_activity();
+        pane.dismiss_approval(Instant::now());
+        Some(pane.vte)
+    }).flatten()
 }
 
 extern "C" fn on_delayed_enter(data: *mut c_void) -> c_int {
     if !data.is_null() {
-        let raw_id = unsafe { *Box::from_raw(data.cast::<u64>()) };
-        if let Some(vte) = find_pane_vte(&raw_id.to_string()) {
+        let (id, vte) = unsafe { *Box::from_raw(data.cast::<(PaneId, *mut GtkWidget)>()) };
+        let ready = app_state::with_app(|app| {
+            app.sessions.iter().find_map(|s| s.pane_registry.get(id)).is_some_and(|pane| {
+                pane.vte == vte && pane.child_pid > 0 && pane.pending_approval(Instant::now()).is_none()
+            })
+        });
+        if ready == Some(true) {
             feed_bytes(vte, b"\r");
         }
     }
@@ -527,17 +532,14 @@ extern "C" fn on_delayed_enter(data: *mut c_void) -> c_int {
 
 pub(crate) fn schedule_delayed_enter(pane_id: &str, vte: *mut GtkWidget) {
     if let Some(raw_id) = parse_pane_id_num(pane_id) {
-        let boxed = Box::into_raw(Box::new(raw_id)).cast::<c_void>();
+        let boxed = Box::into_raw(Box::new((PaneId::new(raw_id), vte))).cast::<c_void>();
         unsafe { g_timeout_add(120, on_delayed_enter, boxed) };
-    } else {
-        feed_bytes(vte, b"\r");
     }
 }
 
 fn handle_send(pane_id: &str, text: &str, enter: bool) -> RemoteBridgeResponse {
-    let (vte, _) = match find_pane_vte_and_kind(pane_id) {
-        Ok(pair) => pair,
-        Err(m) => return RemoteBridgeResponse::NotFound(m),
+    let Some(vte) = find_pane_vte(pane_id) else {
+        return RemoteBridgeResponse::NotFound(format!("pane not found: {pane_id}"));
     };
     let bytes_sent = text.len() + usize::from(enter);
     if !text.is_empty() {
@@ -554,7 +556,7 @@ fn handle_send(pane_id: &str, text: &str, enter: bool) -> RemoteBridgeResponse {
 }
 
 pub fn send_pane_key(pane_id: &str, key: RemoteKey) -> Result<(), String> {
-    let (vte, _) = find_pane_vte_and_kind(pane_id)?;
+    let vte = find_pane_vte(pane_id).ok_or_else(|| format!("pane not found: {pane_id}"))?;
     feed_bytes(vte, key.to_bytes());
     Ok(())
 }
